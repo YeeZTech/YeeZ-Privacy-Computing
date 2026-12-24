@@ -197,7 +197,7 @@ int aes_set_decrypt_key(AES_KEY *aes_key, const uint8_t *key, size_t keylen)
 #endif
 
 end:
-	memset(&enc_key, 0, sizeof(AES_KEY));
+	gmssl_secure_clear(&enc_key, sizeof(AES_KEY));
 	return ret;
 }
 
@@ -269,7 +269,7 @@ static void shift_rows(uint8_t state[4][4])
 	tmp[3][3] = state[3][2];
 
 	memcpy(state, tmp, sizeof(tmp));
-	memset(tmp, 0, sizeof(tmp));
+	gmssl_secure_clear(tmp, sizeof(tmp));
 }
 
 
@@ -304,7 +304,7 @@ static void inv_shift_rows(uint8_t state[4][4])
 	tmp[3][3] = state[3][0];
 
 	memcpy(state, tmp, sizeof(tmp));
-	memset(tmp, 0, sizeof(tmp));
+	gmssl_secure_clear(tmp, sizeof(tmp));
 }
 
 /*
@@ -362,7 +362,7 @@ static void mix_columns(uint8_t S[4][4])
 	}
 
 	memcpy(S, tmp, sizeof(tmp));
-	memset(tmp, 0, sizeof(tmp));
+	gmssl_secure_clear(tmp, sizeof(tmp));
 }
 
 /*
@@ -386,7 +386,7 @@ static void inv_mix_columns(uint8_t S[4][4])
 	}
 
 	memcpy(S, tmp, sizeof(tmp));
-	memset(tmp, 0, sizeof(tmp));
+	gmssl_secure_clear(tmp, sizeof(tmp));
 }
 
 #ifdef CRYPTO_INFO
@@ -437,7 +437,7 @@ void aes_encrypt(const AES_KEY *key, const uint8_t in[16], uint8_t out[16])
 		*out++ = state[3][i];
 	}
 
-	memset(state, 0, sizeof(state));
+	gmssl_secure_clear(state, sizeof(state));
 }
 
 void aes_decrypt(const AES_KEY *aes_key, const uint8_t in[16], uint8_t out[16])
@@ -477,5 +477,5 @@ void aes_decrypt(const AES_KEY *aes_key, const uint8_t in[16], uint8_t out[16])
 		*out++ = state[3][i];
 	}
 
-	memset(state, 0, sizeof(state));
+	gmssl_secure_clear(state, sizeof(state));
 }

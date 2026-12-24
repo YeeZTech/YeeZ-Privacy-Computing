@@ -839,13 +839,15 @@ int asn1_boolean_from_der_ex(int tag, int *val, const uint8_t **in, size_t *inle
 
 int asn1_integer_from_der_ex(int tag, const uint8_t **a, size_t *alen, const uint8_t **pin, size_t *pinlen)
 {
-	const uint8_t *in = *pin;
-	size_t inlen = *pinlen;
+	const uint8_t *in;
+	size_t inlen;
 	size_t len;
 
 	if (!a || !alen || !pin || !(*pin) || !pinlen) {
 		return -1;
 	}
+	in = *pin;
+	inlen = *pinlen;
 
 	if (inlen-- <= 0 || *in++ != tag) {
 		return 0;
@@ -1019,13 +1021,15 @@ int asn1_object_identifier_from_der_ex(int tag, uint32_t *nodes, size_t *nodes_c
 
 int asn1_string_from_der(int tag, const char **a, size_t *alen, const uint8_t **pin, size_t *pinlen)
 {
-	const uint8_t *in = *pin;
-	size_t inlen = *pinlen;
+	const uint8_t *in;
+	size_t inlen;
 	size_t len;
 
 	if (!a || !alen || !pin || !(*pin) || !pinlen) {
 		return -1;
 	}
+	in = *pin;
+	inlen = *pinlen;
 
 	if (inlen-- <= 0 || *in++ != tag) {
 		return 0;

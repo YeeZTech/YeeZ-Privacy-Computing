@@ -202,17 +202,17 @@ protected:
         continue;
       double sum_grad = 0.0, sum_hess = 0.0;
       for (typename FMatrix::ColIter it = smat.GetSortedCol(i); it.Next();) {
-        const float v = it.fvalue();
-        sum_grad += grad[it.rindex()] * v;
-        sum_hess += hess[it.rindex()] * v * v;
+        const double v = it.fvalue();
+        sum_grad += static_cast<double>(grad[it.rindex()]) * v;
+        sum_hess += static_cast<double>(hess[it.rindex()]) * v * v;
       }
       float w = model.weight[i];
       double dw = param.learning_rate * param.CalcDelta(sum_grad, sum_hess, w);
       model.weight[i] += dw;
       // update grad value
       for (typename FMatrix::ColIter it = smat.GetSortedCol(i); it.Next();) {
-        const float v = it.fvalue();
-        grad[it.rindex()] += hess[it.rindex()] * v * dw;
+        const double v = it.fvalue();
+        grad[it.rindex()] += static_cast<double>(hess[it.rindex()]) * v * dw;
       }
     }
   }
