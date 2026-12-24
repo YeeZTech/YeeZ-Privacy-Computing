@@ -48,9 +48,19 @@ uint32_t secp256k1::generate_pkey_from_skey(const uint8_t *skey,
                                                      uint8_t *pkey,
                                                      uint32_t pkey_size) {
   auto ctx = init_secp256k1_context();
-  if (!ctx || !skey) {
+  if (ctx == nullptr || skey == nullptr || pkey == nullptr) {
     LOG(ERROR) << "Context or Secret key or Public key is null";
     return stbox::stx_status::ecc_invalid_ctx_or_skey;
+  }
+  if (skey_size != get_private_key_size()) {
+    LOG(ERROR) << "invalid skey size " << skey_size << ", expect "
+               << get_private_key_size();
+    return stbox::stx_status::ecc_invalid_skey_size;
+  }
+  if (pkey_size != sizeof(secp256k1_pubkey)) {
+    LOG(ERROR) << "invalid pkey size " << pkey_size << ", expect "
+               << sizeof(secp256k1_pubkey);
+    return stbox::stx_status::ecc_invalid_pkey_size;
   }
   auto ret = secp256k1_ec_pubkey_create(ctx, (secp256k1_pubkey *)pkey, skey);
   if (!ret) {
@@ -70,14 +80,30 @@ uint32_t secp256k1::sign_message(const uint8_t *skey,
                                           const uint8_t *data,
                                           uint32_t data_size, uint8_t *sig,
                                           uint32_t sig_size) {
-  if(data_size != 32){
-    LOG(ERROR)<<"invalid data size, should be 32";
+  if (skey == nullptr || data == nullptr || sig == nullptr) {
+    LOG(ERROR) << "Secret key, data, or signature buffer is null";
+    return stbox::stx_status::invalid_parameter;
+  }
+  if (skey_size != get_private_key_size()) {
+    LOG(ERROR) << "invalid skey size " << skey_size << ", expect "
+               << get_private_key_size();
+    return stbox::stx_status::ecc_invalid_skey_size;
+  }
+  if (data_size != 32) {
+    LOG(ERROR) << "invalid data size, should be 32";
     return stbox::stx_status::ecc_sign_invalid_data_size;
+  }
+  if (sig_size != get_signature_size()) {
+    LOG(ERROR) << "invalid sig size " << sig_size << ", expect "
+               << get_signature_size();
+    return stbox::stx_status::out_buffer_length_error;
   }
 
   auto ctx = init_secp256k1_context();
-
-  sig_size = get_signature_size();
+  if (ctx == nullptr) {
+    LOG(ERROR) << "Context is null";
+    return stbox::stx_status::ecc_invalid_ctx_or_skey;
+  }
 
   secp256k1_ecdsa_recoverable_signature rsig;
   auto ret =
@@ -100,22 +126,44 @@ uint32_t secp256k1::sign_message(const uint8_t *skey,
 uint32_t secp256k1::verify_signature(
     const uint8_t *data, uint32_t data_size, const uint8_t *sig,
     uint32_t sig_size, const uint8_t *public_key, uint32_t pkey_size) {
-
-  if(data_size != 32){
-    LOG(ERROR)<<"invalid data size, should be 32";
+  if (data == nullptr || sig == nullptr || public_key == nullptr) {
+    LOG(ERROR) << "Data, signature, or public key is null";
+    return stbox::stx_status::invalid_parameter;
+  }
+  if (data_size != 32) {
+    LOG(ERROR) << "invalid data size, should be 32";
     return stbox::stx_status::ecc_verify_invalid_data_size;
+  }
+  if (sig_size != get_signature_size()) {
+    LOG(ERROR) << "invalid sig size " << sig_size << ", expect "
+               << get_signature_size();
+    return stbox::stx_status::invalid_parameter;
+  }
+  if (pkey_size != sizeof(secp256k1_pubkey)) {
+    LOG(ERROR) << "invalid pkey size " << pkey_size << ", expect "
+               << sizeof(secp256k1_pubkey);
+    return stbox::stx_status::ecc_invalid_pkey_size;
   }
   uint32_t se_ret;
   auto ctx = init_secp256k1_context();
+  if (ctx == nullptr) {
+    LOG(ERROR) << "Context is null";
+    return stbox::stx_status::ecc_invalid_ctx_or_skey;
+  }
 
   secp256k1_pubkey secp256k1_pkey;
-  memcpy(&secp256k1_pkey, public_key, pkey_size);
+  memcpy(&secp256k1_pkey, public_key, sizeof(secp256k1_pubkey));
   ::ypc::utc::change_pubkey_endian((uint8_t *)&secp256k1_pkey,
                                    sizeof(secp256k1_pubkey));
 
+  const int recid = static_cast<int>(sig[64]) - 27;
+  if (recid < 0 || recid > 3) {
+    LOG(ERROR) << "invalid signature recovery id: " << recid;
+    return stbox::stx_status::ecc_secp256k1_ecdsa_sign_recoverable_error;
+  }
   secp256k1_ecdsa_recoverable_signature rsig;
   se_ret = secp256k1_ecdsa_recoverable_signature_parse_compact(
-      ctx, &rsig, sig, *(sig + 64) - 27);
+      ctx, &rsig, sig, recid);
   if (!se_ret) {
     LOG(ERROR) << "secp256k1_ecdsa_recoverable_signature_parse_compact return "
                << (uint32_t)se_ret;

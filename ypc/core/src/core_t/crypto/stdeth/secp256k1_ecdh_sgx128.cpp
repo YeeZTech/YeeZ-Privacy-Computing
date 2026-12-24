@@ -93,6 +93,9 @@ static sgx_status_t derive_key(const sgx_ec256_dh_shared_t *shared_key,
 uint32_t secp256k1_ecdh_sgx128::ecdh_shared_key(
     const uint8_t *skey, uint32_t skey_size, const uint8_t *public_key,
     uint32_t pkey_size, uint8_t *shared_key, uint32_t shared_key_size) {
+  if (skey == nullptr || public_key == nullptr || shared_key == nullptr) {
+    return stbox::stx_status::invalid_parameter;
+  }
   if (shared_key_size != 16) {
     LOG(ERROR) << "invalid aes key size " << shared_key_size << ", expect 16";
     return stbox::stx_status::ecc_invalid_aes_key_size;

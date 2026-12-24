@@ -7,9 +7,14 @@ namespace crypto {
 uint32_t secp256k1::gen_private_key(uint32_t skey_size, uint8_t *skey) {
   secp256k1_context *ctx = init_secp256k1_context();
 
-  if (ctx == nullptr) {
+  if (ctx == nullptr || skey == nullptr) {
     LOG(ERROR) << "Context or Secret key or Public key is null";
     return stbox::stx_status::ecc_invalid_ctx_or_skey;
+  }
+  if (skey_size != get_private_key_size()) {
+    LOG(ERROR) << "invalid skey size " << skey_size << ", expect "
+               << get_private_key_size();
+    return stbox::stx_status::ecc_invalid_skey_size;
   }
   sgx_status_t se_ret;
   do {

@@ -4,6 +4,7 @@
  * file COPYING or http://www.opensource.org/licenses/mit-license.php.*
  **********************************************************************/
 
+#include <stdarg.h>
 #include "ypc/stbox/tsgx/secp256k1/secp256k1.h"
 
 #include "util.h"
@@ -620,9 +621,9 @@ int secp256k1_ec_pubkey_combine(const secp256k1_context* ctx, secp256k1_pubkey *
 int printf_std(const char *fmt, ...) {
   va_list ap;
   char buf[BUFSIZ] = {'\0'};
-  /*va_start(ap, fmt);*/
+  va_start(ap, fmt);
   vsnprintf(buf, BUFSIZ, fmt, ap);
-  /*va_end(ap);*/
+  va_end(ap);
 #ifdef YPC_SGX
   ocall_print_string(buf);
 #else

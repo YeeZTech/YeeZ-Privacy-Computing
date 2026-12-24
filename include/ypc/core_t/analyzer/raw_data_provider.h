@@ -10,6 +10,8 @@
 #include "ypc/stbox/tsgx/channel/dh_session_initiator.h"
 #include "ypc/stbox/tsgx/log.h"
 #include <ff/util/ntobject.h>
+#include <sgx_lfence.h>
+#include <sgx_trts.h>
 
 #include "ypc/corecommon/crypto/stdeth.h"
 
@@ -19,7 +21,7 @@ public:
   typedef ::ypc::crypto::eth_sgx_crypto crypto;
 
   inline raw_data_provider(const ::stbox::bytes &hash)
-      : data_source_with_dhash(hash) {
+      : data_source_with_dhash(hash), m_item_index(0) {
     crypto::hash_256(stbox::bytes("Fidelius"), m_actual_data_hash);
     m_data_reach_end = false;
   }
@@ -34,8 +36,8 @@ public:
       m_item_index++;
       return true;
     } else {
-      uint8_t *t_sealed_data;
-      uint32_t t_sealed_data_len;
+      uint8_t *t_sealed_data = nullptr;
+      uint32_t t_sealed_data_len = 0;
       stbox::stx_status ret = static_cast<stbox::stx_status>(
           stbox::ocall_cast<uint32_t>(next_data_batch)(
               m_expect_data_hash.data(), m_expect_data_hash.size(),
@@ -45,12 +47,19 @@ public:
         m_data_reach_end = true;
         return false;
       }
-      // We need move the sealed data from untrusted memory to trusted memory
-      stbox::bytes sealed_data(t_sealed_data_len);
-      memcpy(sealed_data.data(), t_sealed_data, t_sealed_data_len);
+      if (t_sealed_data == nullptr || t_sealed_data_len == 0 ||
+          sgx_is_outside_enclave(t_sealed_data, t_sealed_data_len) == 0) {
+        LOG(ERROR) << "invalid untrusted batch buffer from next_data_batch";
+        m_data_reach_end = true;
+        return false;
+      }
+      sgx_lfence();
 
       typedef nt<stbox::bytes> ntt;
       try {
+        // We need move the sealed data from untrusted memory to trusted memory
+        stbox::bytes sealed_data(t_sealed_data_len);
+        memcpy(sealed_data.data(), t_sealed_data, t_sealed_data_len);
         auto pkg = make_package<ntt::batch_data_pkg_t>::from_bytes(sealed_data);
 
         m_items = pkg.get<ntt::batch_data>();

@@ -10,6 +10,8 @@
 #include "ypc/stbox/tsgx/channel/dh_session_initiator.h"
 #include "ypc/stbox/tsgx/log.h"
 #include <ff/util/ntobject.h>
+#include <sgx_lfence.h>
+#include <sgx_trts.h>
 
 namespace ypc {
 template <typename Crypto>
@@ -18,7 +20,8 @@ class sealed_data_provider : public data_source_with_dhash {
 public:
   sealed_data_provider(const stbox::bytes &data_hash,
                        const stbox::bytes &private_key)
-      : data_source_with_dhash(data_hash), m_private_key(private_key) {
+      : data_source_with_dhash(data_hash), m_item_index(0),
+        m_private_key(private_key) {
     // magic string here, Do Not Change!
     crypto::hash_256(stbox::bytes("Fidelius"), m_actual_data_hash);
     crypto::generate_pkey_from_skey(m_private_key, m_public_key);
@@ -35,8 +38,8 @@ public:
       m_item_index++;
       return true;
     } else {
-      uint8_t *t_sealed_data;
-      uint32_t t_sealed_data_len;
+      uint8_t *t_sealed_data = nullptr;
+      uint32_t t_sealed_data_len = 0;
       auto hash_and_pkey = m_expect_data_hash + m_public_key;
       auto ret = stbox::ocall_cast<uint32_t>(next_data_batch)(
           hash_and_pkey.data(), hash_and_pkey.size(), &t_sealed_data,
@@ -46,22 +49,30 @@ public:
         m_data_reach_end = true;
         return false;
       }
-      // We need move the sealed data from untrusted memory to trusted memory
-      stbox::bytes sealed_data(t_sealed_data_len);
-      memcpy(sealed_data.data(), t_sealed_data, t_sealed_data_len);
-
-      // TODO we may optimize this by reusing the shared key
-      stbox::bytes msg;
-      ret = crypto::decrypt_message_with_prefix(
-          m_private_key, sealed_data, msg, ypc::utc::crypto_prefix_arbitrary);
-      if (ret) {
-        LOG(ERROR) << "decrypt_message_with_prefix fail: "
-                   << stbox::status_string(ret);
+      if (t_sealed_data == nullptr || t_sealed_data_len == 0 ||
+          sgx_is_outside_enclave(t_sealed_data, t_sealed_data_len) == 0) {
+        LOG(ERROR) << "invalid untrusted batch buffer from next_data_batch";
         m_data_reach_end = true;
         return false;
       }
+      sgx_lfence();
+
       typedef nt<stbox::bytes> ntt;
       try {
+        // We need move the sealed data from untrusted memory to trusted memory
+        stbox::bytes sealed_data(t_sealed_data_len);
+        memcpy(sealed_data.data(), t_sealed_data, t_sealed_data_len);
+
+        // TODO we may optimize this by reusing the shared key
+        stbox::bytes msg;
+        ret = crypto::decrypt_message_with_prefix(
+            m_private_key, sealed_data, msg, ypc::utc::crypto_prefix_arbitrary);
+        if (ret) {
+          LOG(ERROR) << "decrypt_message_with_prefix fail: "
+                     << stbox::status_string(ret);
+          m_data_reach_end = true;
+          return false;
+        }
         auto pkg = make_package<ntt::batch_data_pkg_t>::from_bytes(msg);
         m_items = pkg.get<ntt::batch_data>();
         if (m_items.size() == 0) {

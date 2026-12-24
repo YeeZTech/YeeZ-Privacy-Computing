@@ -127,6 +127,11 @@ uint32_t load_key_pair_if_not_exist(uint8_t *pkey_ptr, uint32_t pkey_size,
 
 uint32_t load_and_check_key_pair(const uint8_t *pkey, uint32_t pkey_size,
                                  stbox::bytes &skey) {
+  if (pkey == nullptr || pkey_size != ecc::get_public_key_size()) {
+    LOG(ERROR) << "invalid pkey size " << pkey_size << ", expect "
+               << ecc::get_public_key_size();
+    return stbox::stx_status::ecc_invalid_pkey_size;
+  }
   uint32_t skey_size;
   auto se_ret = (sgx_status_t)load_key_pair_if_not_exist(
       (uint8_t *)pkey, pkey_size, nullptr, &skey_size);
@@ -167,6 +172,10 @@ uint32_t forward_private_key(const uint8_t *encrypted_private_key,
                              uint32_t epkey_size, const uint8_t *ehash,
                              uint32_t ehash_size, const uint8_t *sig,
                              uint32_t sig_size) {
+  if (encrypted_private_key == nullptr || epublic_key == nullptr ||
+      ehash == nullptr || sig == nullptr) {
+    return stbox::stx_status::invalid_parameter;
+  }
   uint32_t se_ret = SGX_SUCCESS;
 
   stbox::bytes skey;
@@ -307,6 +316,9 @@ uint32_t mend_session(uint32_t session_id) {
 uint32_t create_report_for_pkey(const sgx_target_info_t *p_qe3_target,
                                 const uint8_t *pkey, uint32_t pkey_size,
                                 sgx_report_t *p_report) {
+  if (p_qe3_target == nullptr || pkey == nullptr || p_report == nullptr) {
+    return SGX_ERROR_INVALID_PARAMETER;
+  }
   stbox::bytes skey;
   auto se_ret = load_and_check_key_pair(pkey, pkey_size, skey);
   if (se_ret) {

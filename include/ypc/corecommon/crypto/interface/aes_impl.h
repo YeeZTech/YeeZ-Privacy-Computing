@@ -23,9 +23,13 @@ public:
                                               uint32_t data_size,
                                               uint32_t prefix, uint8_t *cipher,
                                               uint32_t cipher_size) {
-    if (aes_t::get_cipher_size(data_size) + ecc_t::get_public_key_size() +
-            aes_t::get_mac_code_size() !=
-        cipher_size) {
+    if (public_key == nullptr || cipher == nullptr || (data_size > 0 && data == nullptr)) {
+      return stbox::stx_status::invalid_parameter;
+    }
+    const uint64_t expected_cipher_size =
+        static_cast<uint64_t>(aes_t::get_cipher_size(0)) + data_size +
+        ecc_t::get_public_key_size() + aes_t::get_mac_code_size();
+    if (expected_cipher_size != cipher_size) {
       return stbox::stx_status::aes_invalid_cipher_size;
     }
     bytes gskey(ecc_t::get_private_key_size());
@@ -72,6 +76,12 @@ public:
   }
 
   static uint32_t get_decrypt_message_size_with_prefix(uint32_t cipher_size) {
+    const uint32_t overhead = aes_t::get_cipher_size(0) +
+                              ecc_t::get_public_key_size() +
+                              aes_t::get_mac_code_size();
+    if (cipher_size < overhead) {
+      return 0;
+    }
     return aes_t::get_data_size(cipher_size) - ecc_t::get_public_key_size() -
            aes_t::get_mac_code_size();
   }
@@ -82,9 +92,13 @@ public:
                                               uint32_t cipher_size,
                                               uint8_t *data, uint32_t data_size,
                                               uint32_t prefix) {
-    if (aes_t::get_cipher_size(data_size) + ecc_t::get_public_key_size() +
-            aes_t::get_mac_code_size() !=
-        cipher_size) {
+    if (private_key == nullptr || cipher == nullptr || (data_size > 0 && data == nullptr)) {
+      return stbox::stx_status::invalid_parameter;
+    }
+    const uint64_t expected_cipher_size =
+        static_cast<uint64_t>(aes_t::get_cipher_size(0)) + data_size +
+        ecc_t::get_public_key_size() + aes_t::get_mac_code_size();
+    if (expected_cipher_size != cipher_size) {
       return stbox::stx_status::aes_invalid_data_size;
     }
 
