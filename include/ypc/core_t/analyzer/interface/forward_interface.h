@@ -1,10 +1,13 @@
 #pragma once
 #include "ypc/common/crypto_prefix.h"
+#include "ypc/common/signature_domain.h"
 #include "ypc/core_t/analyzer/interface/keymgr_interface.h"
 #include "ypc/core_t/analyzer/internal/results/forward_result.h"
 #include "ypc/corecommon/allowance.h"
 #include "ypc/stbox/ebyte.h"
+#include "ypc/stbox/scope_guard.h"
 #include "ypc/stbox/stx_status.h"
+#include <cstring>
 
 namespace ypc {
 namespace internal {
@@ -31,6 +34,11 @@ public:
 
     stbox::bytes pkey4v = param.get<ntt::pkey>();
     stbox::bytes private_key;
+    stbox::scope_guard _wipe_pk([&private_key]() {
+      if (!private_key.empty()) {
+        memset_s(private_key.data(), private_key.size(), 0, private_key.size());
+      }
+    });
     stbox::bytes dian_pkey;
     auto ret = keymgr_interface_t::request_private_key_for_public_key(
         pkey4v, private_key, dian_pkey);
@@ -39,17 +47,23 @@ public:
       return ret;
     }
 
-
     auto forward_info = param.get<ntt::forward>();
 
+#ifdef YPC_SIGNATURE_PROTOCOL_V2
+    auto to_check_data = ypc::utc::domain_message<stbox::bytes>(
+        ypc::utc::kDomainRelayV2,
+        {param_data, enclave_hash_var::m_enclave_hash, dian_pkey,
+         forward_info.get<ntt::enclave_hash>(), forward_info.get<ntt::pkey>()});
+#else
     auto to_check_data = param_data + enclave_hash_var::m_enclave_hash +
                          dian_pkey + forward_info.get<ntt::enclave_hash>() +
                          forward_info.get<ntt::pkey>();
+#endif
     auto allow = forward_info.get<ntt::encrypted_sig>();
     ret = allowance<Crypto>::check(private_key, to_check_data, allow);
     if (ret) {
-      LOG(WARNING) << "check_allowance:" << allow
-                   << " failed: " << stbox::status_string(ret) << ", ignore it";
+      LOG(WARNING) << "check_forward_allowance failed: "
+                   << stbox::status_string(ret);
       return stbox::stx_status::forward_allowance_invalid;
     }
 

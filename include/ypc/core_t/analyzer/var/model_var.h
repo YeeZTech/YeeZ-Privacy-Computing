@@ -4,14 +4,20 @@
 namespace ypc {
 namespace internal {
 
-template <typename ModelT, bool has_model = !std::is_same<ModelT, void>::value>
-class model_var {};
+class model_hash_var {
+protected:
+  stbox::bytes m_model_hash;
+  void reset_model_hash() { m_model_hash = stbox::bytes(); }
+};
 
-template <typename ModelT> class model_var<ModelT, true> {
+template <typename ModelT, bool has_model = !std::is_same<ModelT, void>::value>
+class model_var : virtual public model_hash_var {};
+
+template <typename ModelT>
+class model_var<ModelT, true> : virtual public model_hash_var {
 protected:
   ModelT m_model;
   stbox::bytes m_model_pkey;
-  stbox::bytes m_model_hash;
 };
 } // namespace internal
 

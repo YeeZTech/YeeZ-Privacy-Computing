@@ -44,7 +44,8 @@ parse_command_line(int argc, char *argv[]) {
     ("tee-pubkey", bp::value<std::string>()->required(), "TEE public key, or Dian public key")
     ("use-privatekey-file", bp::value<std::string>(), "local (Shu) private key file")
     ("use-privatekey-hex", bp::value<std::string>(), "local (Shu) private key hex")
-    ("use-enclave-hash", bp::value<std::string>(), "target enclave hash. It means 'any enclave' if absence.")
+    ("use-enclave-hash", bp::value<std::string>(), "target enclave MRENCLAVE hash (64 hex chars, required unless --allow-any-enclave)")
+    ("allow-any-enclave", "explicitly allow forwarding private key to any enclave (unsafe)")
     ("output", bp::value<std::string>(), "output result to file with JSON format");
 
 
@@ -83,7 +84,8 @@ parse_command_line(int argc, char *argv[]) {
     ("use-param", bp::value<std::string>()->required(), "param data")
     ("param-format", bp::value<std::string>()->default_value("hex"), "param format, [ hex | text ]")
     ("use-publickey-file", bp::value<std::string>(), "local (Shu) public key file")
-    ("use-publicey-hex", bp::value<std::string>(), "local (Shu) public key hex")
+    ("use-publickey-hex", bp::value<std::string>(), "local (Shu) public key hex")
+    ("use-publicey-hex", bp::value<std::string>(), "deprecated alias for --use-publickey-hex")
     ("output", bp::value<std::string>(), "output result to file with JSON format");
 
   relay.add_options()

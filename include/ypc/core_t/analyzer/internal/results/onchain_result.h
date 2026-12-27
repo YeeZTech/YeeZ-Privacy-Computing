@@ -1,9 +1,11 @@
 #pragma once
 #include "ypc/common/endian.h"
+#include "ypc/common/signature_domain.h"
 #include "ypc/core_t/analyzer/helper/parser_type_traits.h"
 #include "ypc/core_t/analyzer/var/data_hash_var.h"
 #include "ypc/core_t/analyzer/var/enclave_hash_var.h"
 #include "ypc/core_t/analyzer/var/encrypted_param_var.h"
+#include "ypc/core_t/analyzer/var/model_var.h"
 #include "ypc/core_t/analyzer/var/request_key_var.h"
 #include "ypc/core_t/analyzer/var/result_var.h"
 #include "ypc/stbox/ebyte.h"
@@ -16,7 +18,8 @@ class onchain_result : virtual public request_key_var<true>,
                        virtual public enclave_hash_var,
                        virtual public result_var,
                        virtual public encrypted_param_var,
-                       virtual public data_hash_var {
+                       virtual public data_hash_var,
+                       virtual public model_hash_var {
   typedef Crypto ecc;
   typedef request_key_var<true> request_key_var_t;
 
@@ -36,8 +39,15 @@ public:
            sizeof(m_cost_gas));
     ypc::utc::endian_swap(cost_gas_str);
 
+#ifdef YPC_SIGNATURE_PROTOCOL_V2
+    auto cost_msg = ypc::utc::domain_message<stbox::bytes>(
+        ypc::utc::kDomainCostV2,
+        {m_encrypted_param, m_data_hash, model_hash_var::m_model_hash,
+         m_enclave_hash, cost_gas_str});
+#else
     auto cost_msg =
         m_encrypted_param + m_data_hash + m_enclave_hash + cost_gas_str;
+#endif
     status = ecc::sign_message(m_private_key, cost_msg, m_cost_signature_str);
 
     if (status != stbox::stx_status::success) {
@@ -45,8 +55,15 @@ public:
       return status;
     }
 
+#ifdef YPC_SIGNATURE_PROTOCOL_V2
+    auto msg = ypc::utc::domain_message<stbox::bytes>(
+        ypc::utc::kDomainResultOnchainV2,
+        {m_encrypted_param, m_data_hash, model_hash_var::m_model_hash,
+         m_enclave_hash, cost_gas_str, m_encrypted_result_str});
+#else
     auto msg = m_encrypted_param + m_data_hash + m_enclave_hash + cost_gas_str +
                m_encrypted_result_str;
+#endif
     status = ecc::sign_message(m_private_key, msg, m_result_signature_str);
     return static_cast<uint32_t>(status);
   }

@@ -8,8 +8,11 @@
 #include "ypc/core_t/analyzer/var/data_source_var.h"
 #include "ypc/core_t/analyzer/var/enclave_hash_var.h"
 #include "ypc/core_t/analyzer/var/model_var.h"
+#include "ypc/common/signature_domain.h"
 #include "ypc/corecommon/allowance.h"
 #include "ypc/stbox/ebyte.h"
+#include "ypc/stbox/scope_guard.h"
+#include <cstring>
 
 namespace ypc {
 template <typename ModelT>
@@ -131,6 +134,12 @@ public:
       stbox::bytes pkey4v = allowance_i.get<ntt::pkey>();
       if (pkey4v.size() != 0) {
         stbox::bytes private_key;
+        stbox::scope_guard _wipe_pk([&private_key]() {
+          if (!private_key.empty()) {
+            memset_s(private_key.data(), private_key.size(), 0,
+                     private_key.size());
+          }
+        });
         stbox::bytes dian_pkey;
         ret = keymgr_interface_t::request_private_key_for_public_key(
             pkey4v, private_key, dian_pkey);
@@ -149,9 +158,16 @@ public:
           continue;
         }
 
+#ifdef YPC_SIGNATURE_PROTOCOL_V2
+        stbox::bytes to_check_data = ypc::utc::domain_message<stbox::bytes>(
+            ypc::utc::kDomainAllowanceV2,
+            {param_hash, enclave_hash_var::m_enclave_hash, dian_pkey,
+             allowance_i.get<ntt::data_hash>()});
+#else
         stbox::bytes to_check_data =
             param_hash + enclave_hash_var::m_enclave_hash + dian_pkey +
             allowance_i.get<ntt::data_hash>();
+#endif
 
         ret = allowance<Crypto>::check(private_key, to_check_data, allow);
         if (ret != 0) {

@@ -1,4 +1,5 @@
 #include "cmd_line.h"
+#include "ypc/common/signature_domain.h"
 #include "ypc/corecommon/nt_cols.h"
 
 using ntt = ypc::nt<ypc::bytes>;
@@ -20,10 +21,15 @@ int gen_relay_result_proof(ypc::terminus::crypto_pack *crypto,
   ypc::bytes target_tee_pkey =
       ypc::hex_bytes(vm["target-tee-pubkey"].as<std::string>())
           .as<ypc::bytes>();
+#ifdef YPC_SIGNATURE_PROTOCOL_V2
+  auto to_sign_msg = ypc::utc::domain_message<ypc::bytes>(
+      ypc::utc::kDomainRelayV2,
+      {param, relay_enclave_hash, relay_tee_pkey, target_enclave_hash,
+       target_tee_pkey});
+#else
   auto to_sign_msg = param + relay_enclave_hash + relay_tee_pkey +
                      target_enclave_hash + target_tee_pkey;
-
-  LOG(INFO) << "to sign message: " << to_sign_msg;
+#endif
   ypc::bytes sig = crypto->sign_message(to_sign_msg, private_key);
   ypc::bytes pkey = crypto->gen_ecc_public_key_from_private_key(private_key);
   ypc::bytes allowance = sig;

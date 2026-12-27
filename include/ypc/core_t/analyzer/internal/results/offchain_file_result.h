@@ -1,12 +1,16 @@
 #pragma once
 #include "ypc/common/endian.h"
+#include "ypc/common/signature_domain.h"
 #include "ypc/core_t/analyzer/helper/parser_type_traits.h"
 #include "ypc/core_t/analyzer/var/enclave_hash_var.h"
 #include "ypc/core_t/analyzer/var/encrypted_param_var.h"
+#include "ypc/core_t/analyzer/var/model_var.h"
 #include "ypc/core_t/analyzer/var/request_key_var.h"
 #include "ypc/core_t/analyzer/var/result_var.h"
 #include "ypc/stbox/ebyte.h"
+#include "ypc/stbox/scope_guard.h"
 #include "ypc/stbox/stx_status.h"
+#include <cstring>
 
 namespace ypc {
 namespace internal {
@@ -15,7 +19,8 @@ class offchain_file_result : virtual public request_key_var<true>,
                              virtual public enclave_hash_var,
                              virtual public result_var,
                              virtual public encrypted_param_var,
-                             virtual public data_hash_var {
+                             virtual public data_hash_var,
+                             virtual public model_hash_var {
   typedef Crypto crypto;
   typedef request_key_var<true> request_key_var_t;
   using ntt = nt<stbox::bytes>;
@@ -28,6 +33,11 @@ public:
     m_encrypted_result_hash = pkg.get<ntt::encrypted_result_hash>();
     m_tmp_pkey = pkg.get<ntt::pkey>();
     auto skey = pkg.get<ntt::result_encrypt_key>();
+    stbox::scope_guard _wipe_skey([&skey]() {
+      if (!skey.empty()) {
+        memset_s(skey.data(), skey.size(), 0, skey.size());
+      }
+    });
     auto rs = pkg.get<ntt::encrypted_result>();
 
     auto status = crypto::encrypt_message_with_prefix(
@@ -58,8 +68,15 @@ public:
     memcpy((uint8_t *)&cost_gas_str[0], (uint8_t *)&m_cost_gas,
            sizeof(m_cost_gas));
     ypc::utc::endian_swap(cost_gas_str);
+#ifdef YPC_SIGNATURE_PROTOCOL_V2
+    auto cost_msg = ypc::utc::domain_message<stbox::bytes>(
+        ypc::utc::kDomainCostV2,
+        {m_encrypted_param, m_data_hash, model_hash_var::m_model_hash,
+         m_enclave_hash, cost_gas_str});
+#else
     auto cost_msg =
         m_encrypted_param + m_data_hash + m_enclave_hash + cost_gas_str;
+#endif
     status =
         crypto::sign_message(m_private_key, cost_msg, m_cost_signature_str);
     if (status != stbox::stx_status::success) {
@@ -67,8 +84,16 @@ public:
       return status;
     }
 
+#ifdef YPC_SIGNATURE_PROTOCOL_V2
+    auto msg = ypc::utc::domain_message<stbox::bytes>(
+        ypc::utc::kDomainResultOffchainV2,
+        {m_encrypted_tmp_skey, m_encrypted_result_hash, m_encrypted_param,
+         m_data_hash, model_hash_var::m_model_hash, m_enclave_hash,
+         cost_gas_str});
+#else
     auto msg = m_encrypted_tmp_skey + m_encrypted_result_hash +
                m_encrypted_param + m_data_hash + cost_gas_str + m_enclave_hash;
+#endif
     status = crypto::sign_message(m_private_key, msg, m_result_signature_str);
     return static_cast<uint32_t>(status);
   }
