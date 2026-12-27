@@ -1,4 +1,5 @@
 #include "ypc/core_t/analyzer/internal/keymgr_session.h"
+#include "ypc/common/access_policy.h"
 #include "ypc/core_t/analyzer/yaenclave_t_interface.h"
 #include "ypc/core_t/ecommon/signer_verify.h"
 
@@ -11,7 +12,32 @@ stbox::stx_status km_verify_peer_enclave_trust(
     LOG(ERROR) << "verify key manager enclave failed";
     return stbox::stx_status::invalid_parameter_error;
   }
-
+#ifdef YPC_TRUSTED_KEYMGR_MRSIGNER
+  using ntt = ypc::nt<stbox::bytes>;
+  stbox::hex_bytes hex_signer(YPC_TRUSTED_KEYMGR_MRSIGNER);
+  stbox::bytes trusted_signer = hex_signer.as<stbox::bytes>();
+  if (trusted_signer.size() != sizeof(sgx_measurement_t)) {
+    LOG(ERROR) << "invalid YPC_TRUSTED_KEYMGR_MRSIGNER length";
+    return stbox::stx_status::enclave_trust_error;
+  }
+  auto policy = std::make_shared<ntt::access_list_package_t>();
+  policy->set<ntt::access_list_type>(ypc::utc::access_policy_whitelist);
+  ntt::access_item_t item;
+  item.set<ntt::access_data_type>(ypc::utc::access_policy_signer);
+  item.set<ntt::data>(trusted_signer);
+  std::vector<ntt::access_item_t> list;
+  list.push_back(item);
+  policy->set<ntt::access_list>(list);
+  if (!ypc::is_certified_signer(peer_enclave_identity, policy)) {
+    LOG(ERROR) << "key manager enclave failed trusted MRSIGNER verification";
+    return stbox::stx_status::enclave_trust_error;
+  }
+#else
+  if (!ypc::is_certified_signer(peer_enclave_identity, nullptr)) {
+    LOG(ERROR) << "key manager enclave failed signer verification";
+    return stbox::stx_status::enclave_trust_error;
+  }
+#endif
   return stbox::stx_status::success;
 }
 uint32_t keymgr_session::init_keymgr_session() {
