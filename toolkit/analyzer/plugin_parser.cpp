@@ -13,11 +13,16 @@
 
 namespace {
 
-ypc::bytes construct_access_control_policy() {
+ypc::bytes construct_access_control_policy(const ypc::bytes &expected_hash) {
   using ntt = ypc::nt<ypc::bytes>;
   ntt::access_list_package_t package;
-  package.set<ntt::access_list_type>(ypc::utc::access_policy_blacklist);
-  package.set<ntt::access_list>(std::vector<ntt::access_item_t>());
+  package.set<ntt::access_list_type>(ypc::utc::access_policy_whitelist);
+  ntt::access_item_t item;
+  item.set<ntt::access_data_type>(ypc::utc::access_policy_enclave);
+  item.set<ntt::data>(expected_hash);
+  std::vector<ntt::access_item_t> list;
+  list.push_back(item);
+  package.set<ntt::access_list>(list);
   return ypc::make_bytes<ypc::bytes>::for_package(package);
 }
 
@@ -42,18 +47,32 @@ plugin_parser::~plugin_parser() = default;
 
 uint32_t plugin_parser::parse() {
   const auto keymgr_enclave_path = m_param.get<keymgr_path>();
+  if (keymgr_enclave_path.empty()) {
+    throw std::runtime_error("keymgr_path must not be empty");
+  }
+  fid::parser_registry::require_trusted_file(keymgr_enclave_path,
+                                             "keymgr enclave", true);
+
+  const auto epkey = m_param.get<dian_pkey>();
+  const auto expected_hash = m_param.get<parser_enclave_hash>();
+  if (expected_hash.size() != 32u) {
+    throw std::runtime_error("parser_enclave_hash must be 32 bytes");
+  }
+
   m_keymgr =
       std::make_shared<ypc::keymgr_sgx_module>(keymgr_enclave_path.c_str());
-  m_keymgr->set_access_control_policy(construct_access_control_policy());
+  uint32_t ret = m_keymgr->set_access_control_policy(
+      construct_access_control_policy(expected_hash));
+  if (ret != 0u) {
+    LOG(ERROR) << "set_access_control_policy failed: "
+               << ypc::status_string(ret);
+    return ret;
+  }
 
   // Registry pairing and all file hashes were checked before this point.
   m_plugin.reset(new fid::parser_plugin(m_selection, m_callbacks));
   LOG(INFO) << "initialized parser plugin " << m_selection.module.module_id
             << " and key manager";
-
-  const auto epkey = m_param.get<dian_pkey>();
-  const auto expected_hash = m_param.get<parser_enclave_hash>();
-  uint32_t ret = 0;
 
   const auto forward_result_info = m_param.get<forward_shu_info>();
   if (!forward_result_info.empty()) {

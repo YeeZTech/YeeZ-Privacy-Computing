@@ -37,6 +37,7 @@ namespace ypc {
 namespace plugins {
 class mysql_reader {
 public:
+  virtual ~mysql_reader() = default;
   virtual int reset_for_read() = 0;
   virtual int read_item_data(char *buf, int *len) = 0;
   virtual int close_item_reader() = 0;
@@ -116,13 +117,22 @@ public:
     assign_package<item_t>::to(v, m_all_items[m_to_read_index]);
     m_to_read_index++;
 
-    if (len) {
-      ff::net::marshaler lm(ff::net::marshaler::length_retriver);
-      v.arch(lm);
-      *len = static_cast<int>(lm.get_length());
+    ff::net::marshaler lm(ff::net::marshaler::length_retriver);
+    v.arch(lm);
+    const size_t needed = lm.get_length();
+    if (needed > static_cast<size_t>(INT32_MAX)) {
+      return -1;
     }
-    if (buf) {
-      ff::net::marshaler sm(buf, *len, ff::net::marshaler::serializer);
+    const int needed_i = static_cast<int>(needed);
+    const int capacity = (len != nullptr) ? *len : needed_i;
+    if (len != nullptr) {
+      *len = needed_i;
+    }
+    if (buf != nullptr) {
+      if (len == nullptr || capacity < needed_i) {
+        return -1;
+      }
+      ff::net::marshaler sm(buf, needed, ff::net::marshaler::serializer);
       v.arch(sm);
     }
     return 0;
@@ -157,32 +167,49 @@ protected:
 
 #define impl_mysql_reader(type)                                                \
   void *create_item_reader(const char *extra_param, int len) {                 \
+    if (extra_param == nullptr || len < 0) {                                   \
+      return nullptr;                                                          \
+    }                                                                          \
     try {                                                                      \
       ypc::plugins::mysql_reader *reader =                                     \
-          new type(std::string(extra_param, len));                             \
+          new type(std::string(extra_param, static_cast<size_t>(len)));        \
       return reader;                                                           \
     } catch (const std::exception &e) {                                        \
       std::cout << "create_item_reader got: " << e.what() << std::endl;        \
       return nullptr;                                                          \
+    } catch (...) {                                                            \
+      return nullptr;                                                          \
     }                                                                          \
   }                                                                            \
   int reset_for_read(void *handle) {                                           \
-    ypc::plugins::mysql_reader *reader = (ypc::plugins::mysql_reader *)handle; \
+    if (handle == nullptr) {                                                   \
+      return -1;                                                               \
+    }                                                                          \
+    auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);          \
     return reader->reset_for_read();                                           \
   }                                                                            \
   int read_item_data(void *handle, char *buf, int *len) {                      \
-    ypc::plugins::mysql_reader *reader = (ypc::plugins::mysql_reader *)handle; \
+    if (handle == nullptr) {                                                   \
+      return -1;                                                               \
+    }                                                                          \
+    auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);          \
     return reader->read_item_data(buf, len);                                   \
   }                                                                            \
   int close_item_reader(void *handle) {                                        \
-    ypc::plugins::mysql_reader *reader = (ypc::plugins::mysql_reader *)handle; \
+    if (handle == nullptr) {                                                   \
+      return 0;                                                                \
+    }                                                                          \
+    auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);          \
     reader->close_item_reader();                                               \
     delete reader;                                                             \
     return 0;                                                                  \
   }                                                                            \
                                                                                \
   uint64_t get_item_number(void *handle) {                                     \
-    ypc::plugins::mysql_reader *reader = (ypc::plugins::mysql_reader *)handle; \
-    return reader->get_item_number();                                          \
+    if (handle == nullptr) {                                                   \
+      return 0;                                                                \
+    }                                                                          \
+    auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);          \
+    return static_cast<uint64_t>(reader->get_item_number());                   \
   }
 

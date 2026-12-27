@@ -78,13 +78,18 @@ bytes privacy_data_reader::get_sample_data() {
   if (m_get_sample_data == nullptr) {
     return bytes();
   }
-  int len;
-  m_get_sample_data(m_handle, NULL, &len);
-  if (len > ::ypc::utc::max_sample_size) {
+  int len = 0;
+  m_get_sample_data(m_handle, nullptr, &len);
+  if (len < 0) {
+    throw std::runtime_error("negative sample data length");
+  }
+  if (len > static_cast<int>(::ypc::utc::max_sample_size)) {
     throw data_sample_too_large(m_plugin_path, m_extra_param);
   }
-  bytes ret(len);
-  m_get_sample_data(m_handle, (char *)&ret[0], &len);
+  bytes ret(static_cast<size_t>(len));
+  if (len > 0) {
+    m_get_sample_data(m_handle, reinterpret_cast<char *>(ret.data()), &len);
+  }
 
   return ret;
 }
@@ -93,19 +98,24 @@ std::string privacy_data_reader::get_data_format() {
   if (m_get_data_format == nullptr) {
     return std::string();
   }
-  int len;
-  m_get_data_format(m_handle, NULL, &len);
-  if (len > ::ypc::utc::max_data_format_size) {
+  int len = 0;
+  m_get_data_format(m_handle, nullptr, &len);
+  if (len < 0) {
+    throw std::runtime_error("negative data format length");
+  }
+  if (len > static_cast<int>(::ypc::utc::max_data_format_size)) {
     throw data_format_too_large(m_plugin_path, m_extra_param);
   }
-  std::string ret(len, 0);
-  m_get_data_format(m_handle, &ret[0], &len);
+  std::string ret(static_cast<size_t>(len), 0);
+  if (len > 0) {
+    m_get_data_format(m_handle, &ret[0], &len);
+  }
   return ret;
 }
 
 bytes privacy_data_reader::read_item_data() {
   std::vector<char> buf(::ypc::utc::max_item_size);
-  int len = ::ypc::utc::max_item_size;
+  int len = static_cast<int>(::ypc::utc::max_item_size);
   auto status = m_read_item_data(m_handle, buf.data(), &len);
   if (status != 0) {
     if (status < 0) {
@@ -116,12 +126,12 @@ bytes privacy_data_reader::read_item_data() {
     }
     return bytes();
   }
-  if (len > static_cast<int>(buf.size())) {
+  if (len < 0 || len > static_cast<int>(buf.size())) {
     std::stringstream ss;
-    ss << "item size(" << len << ") exceeds max supported size("
-       << ::ypc::utc::max_item_size << ")";
+    ss << "item size(" << len << ") out of valid range [0, "
+       << ::ypc::utc::max_item_size << "]";
     throw std::runtime_error(ss.str());
   }
-  return bytes(buf.data(), len);
+  return bytes(buf.data(), static_cast<size_t>(len));
 }
 } // namespace ypc

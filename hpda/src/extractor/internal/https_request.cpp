@@ -13,6 +13,10 @@ public:
                        boost::asio::ssl::context &context,
                        const std::string &server, const std::string &path)
       : resolver_(io_service), socket_(io_service, context), server_(server) {
+    if (server.empty() || server.find_first_of("\r\n ") != std::string::npos ||
+        path.find_first_of("\r\n ") != std::string::npos) {
+      throw std::invalid_argument("invalid HTTPS server or path");
+    }
 
     if (!SSL_set_tlsext_host_name(socket_.native_handle(), server.c_str())) {
       boost::system::error_code ec((int)ERR_get_error(),
@@ -40,12 +44,9 @@ private:
   void handle_resolve(const boost::system::error_code &err,
                       tcp::resolver::iterator endpoint_iterator) {
     if (!err) {
-      socket_.set_verify_mode(boost::asio::ssl::verify_none);
+      socket_.set_verify_mode(boost::asio::ssl::verify_peer);
       socket_.set_verify_callback(
-          boost::bind(&https_request_client::verify_certificate, this, _1, _2));
-      // std::cout << "server: " << server_.c_str() << std::endl;
-      // socket_.set_verify_callback(
-      // boost::asio::ssl::rfc2818_verification(server_.c_str()));
+          boost::asio::ssl::rfc2818_verification(server_));
 
       boost::asio::async_connect(
           socket_.lowest_layer(), endpoint_iterator,
@@ -94,7 +95,8 @@ private:
     if (!error) {
       const char *header =
           boost::asio::buffer_cast<const char *>(request_.data());
-      LOG(INFO) << "Handshake OK\nRequest: " << header;
+      LOG(INFO) << "Handshake OK\nRequest: "
+                << std::string(header, request_.size());
       // std::cout << header << "\n";
 
       // The handshake was successful. Send the request.
@@ -213,10 +215,14 @@ protected:
 };
 
 https_request::https_request(const std::string &domain, const std::string &path)
-    : m_ctx(boost::asio::ssl::context::sslv23), m_io_service(),
+    : m_ctx(boost::asio::ssl::context::tlsv12_client), m_io_service(),
       m_domain(domain), m_path(path) {
   m_ctx.set_default_verify_paths();
-  // m_ctx.set_options(boost::asio::ssl::context::default_workarounds);
+  m_ctx.set_options(boost::asio::ssl::context::default_workarounds |
+                    boost::asio::ssl::context::no_sslv2 |
+                    boost::asio::ssl::context::no_sslv3 |
+                    boost::asio::ssl::context::no_tlsv1 |
+                    boost::asio::ssl::context::no_tlsv1_1);
 }
 
 const std::string &https_request::result() const {

@@ -234,14 +234,25 @@ load_key_pair_from_file(const std::string &key_dir,
 
 void remove_key(const boost::program_options::variables_map &vm,
                 const std::string &key_dir) {
-  std::string name = vm["remove"].as<std::string>();
-  boost::filesystem::path p = key_dir / boost::filesystem::path(name);
+  const std::string name = vm["remove"].as<std::string>();
+  if (name.empty() || name == "." || name == ".." ||
+      name.find('/') != std::string::npos ||
+      name.find('\\') != std::string::npos) {
+    throw std::runtime_error("Invalid key file name: " + name);
+  }
+  boost::filesystem::path base_dir = boost::filesystem::canonical(key_dir);
+  boost::filesystem::path p = base_dir / boost::filesystem::path(name);
   std::stringstream ss;
-  if (!ypc::is_file_exists(p.generic_string())) {
+  if (!boost::filesystem::exists(p) || boost::filesystem::is_symlink(p) ||
+      !boost::filesystem::is_regular_file(p)) {
     ss << "File not exist " << p.generic_string() << std::endl;
     throw std::runtime_error(ss.str());
   }
-  bool success = boost::filesystem::remove(p);
+  boost::filesystem::path canonical_p = boost::filesystem::canonical(p);
+  if (canonical_p.parent_path() != base_dir) {
+    throw std::runtime_error("Refusing to remove file outside key directory");
+  }
+  bool success = boost::filesystem::remove(canonical_p);
   if (!success) {
     ss << "Remove file failed " << p.generic_string() << std::endl;
     throw std::runtime_error(ss.str());

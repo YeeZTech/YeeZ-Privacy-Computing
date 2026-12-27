@@ -5,9 +5,12 @@
 #include <cstdint>
 #include <fstream>
 
+#include <cstdlib>
 #include <cstring>
 #include <glog/logging.h>
 #include <memory>
+#include <mutex>
+#include <sys/stat.h>
 #include <unordered_map>
 
 extern "C" {
@@ -38,10 +41,56 @@ void clear_ocall(uint32_t stream);
 }
 
 namespace ypc {
+namespace {
+constexpr size_t kMaxOpenCxxFiles = 64;
+std::mutex g_cxx_files_mutex;
+
+bool resolve_sandbox_file_path(const std::string &raw_name,
+                               std::string &resolved) {
+  if (raw_name.empty() || raw_name.size() > 4096 ||
+      raw_name.find('\0') != std::string::npos ||
+      raw_name.find('\\') != std::string::npos || raw_name[0] == '/') {
+    return false;
+  }
+  const char *env_dir = std::getenv("YPC_SGX_FILE_DIR");
+  std::string base_dir =
+      (env_dir != nullptr && env_dir[0] != '\0') ? std::string(env_dir) : ".";
+  struct stat base_st = {};
+  if (::stat(base_dir.c_str(), &base_st) != 0 || !S_ISDIR(base_st.st_mode)) {
+    return false;
+  }
+
+  std::string current = base_dir;
+  size_t pos = 0;
+  while (pos < raw_name.size()) {
+    const size_t slash = raw_name.find('/', pos);
+    const std::string segment =
+        (slash == std::string::npos) ? raw_name.substr(pos)
+                                     : raw_name.substr(pos, slash - pos);
+    if (segment.empty() || segment == "." || segment == "..") {
+      return false;
+    }
+    current.push_back('/');
+    current += segment;
+    struct stat st = {};
+    if (::lstat(current.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+      return false;
+    }
+    if (slash == std::string::npos) {
+      break;
+    }
+    pos = slash + 1;
+  }
+  resolved = current;
+  return true;
+}
+} // namespace
+
 uint32_t g_cxxfile_stream_id = 1;
 std::unordered_map<uint32_t, std::unique_ptr<std::fstream>> g_cxx_files;
 
 void init_sgx_cxxfile() {
+  std::lock_guard<std::mutex> lock(g_cxx_files_mutex);
   g_cxxfile_stream_id = 1;
   for (auto &kv : g_cxx_files) {
     kv.second->close();
@@ -50,6 +99,7 @@ void init_sgx_cxxfile() {
 }
 
 void shutdown_sgx_cxxfile() {
+  std::lock_guard<std::mutex> lock(g_cxx_files_mutex);
   for (auto &kv : g_cxx_files) {
     kv.second->close();
   }
@@ -58,59 +108,76 @@ void shutdown_sgx_cxxfile() {
 } // namespace ypc
 
 uint32_t fopen_ocall(const char *filename, size_t len, uint32_t mode) {
-
-  std::string fname(filename, len);
-
-  std::ios_base::openmode m;
-
-  if ((mode & ypc::ios_base::app) != 0) {
-    m = m | std::ios_base::app;
+  if (filename == nullptr || len == 0) {
+    return 0;
   }
-  if ((mode & ypc::ios_base::ate) != 0) {
-    m = m | std::ios_base::ate;
-  }
-  if ((mode & ypc::ios_base::binary) != 0) {
-    m = m | std::ios_base::binary;
-  }
-  if ((mode & ypc::ios_base::in) != 0) {
-    m = m | std::ios_base::in;
-  }
-  if ((mode & ypc::ios_base::out) != 0) {
-    m = m | std::ios_base::out;
-  }
-
-  uint32_t cur_id = ypc::g_cxxfile_stream_id;
-  ypc::g_cxxfile_stream_id++;
-  auto r = ypc::g_cxx_files.insert(std::make_pair(
-      cur_id, std::unique_ptr<std::fstream>(new std::fstream())));
-  const std::unique_ptr<std::fstream> &p = r.first->second;
-
-  // TODO we need put the file into sgx_file_dir
   try {
-    p->open(fname, m);
+    const std::string raw_name(filename, len);
+    std::string fname;
+    if (!ypc::resolve_sandbox_file_path(raw_name, fname)) {
+      LOG(ERROR) << "rejected unsafe fopen_ocall path: " << raw_name;
+      return 0;
+    }
+
+    auto m = static_cast<std::ios_base::openmode>(0);
+    if ((mode & ypc::ios_base::app) != 0) {
+      m |= std::ios_base::app;
+    }
+    if ((mode & ypc::ios_base::ate) != 0) {
+      m |= std::ios_base::ate;
+    }
+    if ((mode & ypc::ios_base::binary) != 0) {
+      m |= std::ios_base::binary;
+    }
+    if ((mode & ypc::ios_base::in) != 0) {
+      m |= std::ios_base::in;
+    }
+    if ((mode & ypc::ios_base::out) != 0) {
+      m |= std::ios_base::out;
+    }
+    if ((mode & ypc::ios_base::trunc) != 0) {
+      m |= std::ios_base::trunc;
+    }
+
+    std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
+    if (ypc::g_cxx_files.size() >= ypc::kMaxOpenCxxFiles) {
+      LOG(ERROR) << "fopen_ocall reached open file limit";
+      return 0;
+    }
+
+    std::unique_ptr<std::fstream> stream(new std::fstream());
+    stream->open(fname, m);
+    if (!stream->is_open()) {
+      LOG(ERROR) << "open " << fname << " failed: " << strerror(errno);
+      return 0;
+    }
+
+    uint32_t cur_id = ypc::g_cxxfile_stream_id++;
+    if (cur_id == 0) {
+      cur_id = ypc::g_cxxfile_stream_id++;
+    }
+    ypc::g_cxx_files.insert(std::make_pair(cur_id, std::move(stream)));
+    return cur_id;
   } catch (const std::exception &e) {
-    LOG(ERROR) << "failed to open file " << fname << ", " << e.what();
+    LOG(ERROR) << "failed to open file: " << e.what();
+    return 0;
+  } catch (...) {
     return 0;
   }
-
-  if (!p->is_open()) {
-    LOG(ERROR) << "open " << fname << " failed: " << strerror(errno);
-    return 0;
-  }
-
-  return cur_id;
 }
 
 void fclose_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return;
   }
   it->second->close();
-  ypc::g_cxx_files.erase(stream);
+  ypc::g_cxx_files.erase(it);
 }
 
 void fflush_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return;
@@ -119,28 +186,32 @@ void fflush_ocall(uint32_t stream) {
 }
 
 void fread_ocall(void *ptr, size_t size, uint32_t stream) {
+  if (ptr == nullptr && size > 0) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return;
   }
-  it->second->read((char *)ptr, size);
+  it->second->read(static_cast<char *>(ptr), static_cast<std::streamsize>(size));
 }
 
 void fwrite_ocall(const void *ptr, size_t size, uint32_t stream) {
+  if (ptr == nullptr && size > 0) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return;
   }
-  it->second->write((const char *)ptr, size);
+  it->second->write(static_cast<const char *>(ptr),
+                    static_cast<std::streamsize>(size));
 }
-void fseekg_ocall(uint32_t stream, int64_t offset, uint8_t dir) {
-  std::fstream::pos_type pos = offset;
 
-  auto it = ypc::g_cxx_files.find(stream);
-  if (it == ypc::g_cxx_files.end()) {
-    return;
-  }
-  std::ios_base::seekdir d;
+void fseekg_ocall(uint32_t stream, int64_t offset, uint8_t dir) {
+  std::ios_base::seekdir d = std::ios_base::beg;
   if (dir == ypc::ios_base::beg) {
     d = std::ios_base::beg;
   } else if (dir == ypc::ios_base::end) {
@@ -148,28 +219,28 @@ void fseekg_ocall(uint32_t stream, int64_t offset, uint8_t dir) {
   } else if (dir == ypc::ios_base::cur) {
     d = std::ios_base::cur;
   } else {
-    LOG(ERROR) << "invalid ypc::ios_base_dir " << dir;
+    LOG(ERROR) << "invalid ypc::ios_base_dir " << static_cast<uint32_t>(dir);
+    return;
   }
-  it->second->seekg(pos, d);
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
+  auto it = ypc::g_cxx_files.find(stream);
+  if (it == ypc::g_cxx_files.end()) {
+    return;
+  }
+  it->second->seekg(static_cast<std::fstream::off_type>(offset), d);
 }
 
 int64_t ftellg_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return 0;
   }
-  auto p = it->second->tellg();
-  return p;
+  return static_cast<int64_t>(it->second->tellg());
 }
 
 void fseekp_ocall(uint32_t stream, int64_t offset, uint8_t dir) {
-  std::fstream::pos_type pos = offset;
-
-  auto it = ypc::g_cxx_files.find(stream);
-  if (it == ypc::g_cxx_files.end()) {
-    return;
-  }
-  std::ios_base::seekdir d;
+  std::ios_base::seekdir d = std::ios_base::beg;
   if (dir == ypc::ios_base::beg) {
     d = std::ios_base::beg;
   } else if (dir == ypc::ios_base::end) {
@@ -177,22 +248,28 @@ void fseekp_ocall(uint32_t stream, int64_t offset, uint8_t dir) {
   } else if (dir == ypc::ios_base::cur) {
     d = std::ios_base::cur;
   } else {
-    LOG(ERROR) << "invalid ypc::ios_base_dir " << dir;
+    LOG(ERROR) << "invalid ypc::ios_base_dir " << static_cast<uint32_t>(dir);
+    return;
   }
-
-  it->second->seekp(pos, d);
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
+  auto it = ypc::g_cxx_files.find(stream);
+  if (it == ypc::g_cxx_files.end()) {
+    return;
+  }
+  it->second->seekp(static_cast<std::fstream::off_type>(offset), d);
 }
 
 int64_t ftellp_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return 0;
   }
-  auto p = it->second->tellp();
-  return p;
+  return static_cast<int64_t>(it->second->tellp());
 }
 
 uint8_t feof_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return 1;
@@ -201,6 +278,7 @@ uint8_t feof_ocall(uint32_t stream) {
 }
 
 uint8_t fgood_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return 0;
@@ -209,6 +287,7 @@ uint8_t fgood_ocall(uint32_t stream) {
 }
 
 uint8_t ffail_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return 1;
@@ -217,13 +296,16 @@ uint8_t ffail_ocall(uint32_t stream) {
 }
 
 uint8_t fbad_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return 1;
   }
   return static_cast<uint8_t>(it->second->bad());
 }
+
 void clear_ocall(uint32_t stream) {
+  std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
     return;

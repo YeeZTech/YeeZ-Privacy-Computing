@@ -67,32 +67,51 @@ uint32_t ocall_load_key_pair(const char *key_path_name, uint32_t path_size,
                              uint8_t *public_key, uint32_t pkey_size,
                              uint8_t *sealed_private_key,
                              uint32_t sealed_size) {
-  uint32_t ret(1);
-  std::string _key_path(key_path_name, path_size);
-  std::string key_dir = create_dir_if_not_exist(".", _key_path.c_str());
-  boost::filesystem::path key_path(key_dir);
-  if (!ypc::is_dir_exists(key_dir)) {
-    throw std::runtime_error(
-        boost::str(boost::format("Directory not exist %1%!") % key_dir));
+  if (key_path_name == nullptr || path_size == 0 || public_key == nullptr ||
+      pkey_size == 0 || sealed_private_key == nullptr || sealed_size == 0) {
+    return 1;
   }
-  for (auto &f : boost::make_iterator_range(
-           boost::filesystem::directory_iterator(key_path), {})) {
-    auto name = f.path().filename().generic_string();
-    auto pkey_hex = ypc::bytes(public_key, pkey_size).as<ypc::hex_bytes>();
-    if (std::string((const char *)pkey_hex.data(), PKEY_FILE_NAME_LENGTH) ==
-        name) {
-      boost::filesystem::path p = key_dir / boost::filesystem::path(name);
-      ypc::bytes b_pkey, b_skey;
-      ypc::nt<ypc::bytes>::keymgr_key_package_t key;
-      ret = read_key_pair_from_file(p.generic_string(), key);
-      auto skey = key.get<ypc::nt<ypc::bytes>::sealed_skey>();
-      memcpy(sealed_private_key, skey.data(), skey.size());
-      break;
+  try {
+    const std::string _key_path(key_path_name, path_size);
+    if (_key_path.find('/') != std::string::npos ||
+        _key_path.find('\\') != std::string::npos ||
+        _key_path.find("..") != std::string::npos ||
+        _key_path.find('\0') != std::string::npos) {
+      return 1;
     }
+    const std::string key_dir = create_dir_if_not_exist(".", _key_path);
+    boost::filesystem::path key_path(key_dir);
+    if (!ypc::is_dir_exists(key_dir)) {
+      return 1;
+    }
+    auto pkey_hex = ypc::bytes(public_key, pkey_size).as<ypc::hex_bytes>();
+    if (pkey_hex.size() < PKEY_FILE_NAME_LENGTH) {
+      return 1;
+    }
+    const std::string expected_name(
+        reinterpret_cast<const char *>(pkey_hex.data()), PKEY_FILE_NAME_LENGTH);
+
+    uint32_t ret = 1;
+    for (auto &f : boost::make_iterator_range(
+             boost::filesystem::directory_iterator(key_path), {})) {
+      const auto name = f.path().filename().generic_string();
+      if (expected_name == name) {
+        boost::filesystem::path p = key_dir / boost::filesystem::path(name);
+        ypc::nt<ypc::bytes>::keymgr_key_package_t key;
+        ret = read_key_pair_from_file(p.generic_string(), key);
+        if (ret != 0) {
+          return ret;
+        }
+        auto skey = key.get<ypc::nt<ypc::bytes>::sealed_skey>();
+        if (skey.empty() || skey.size() > sealed_size) {
+          return 1;
+        }
+        memcpy(sealed_private_key, skey.data(), skey.size());
+        break;
+      }
+    }
+    return ret;
+  } catch (...) {
+    return 1;
   }
-  if (ret != 0) {
-    throw std::runtime_error(
-        boost::str(boost::format("Key pair not found in path %1%!") % key_dir));
-  }
-  return ret;
 }

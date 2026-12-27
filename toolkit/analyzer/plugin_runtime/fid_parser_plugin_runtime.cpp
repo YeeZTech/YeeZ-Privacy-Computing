@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <sys/stat.h>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -723,13 +725,66 @@ extern "C" void ocall_log_string(uint32_t rank, const char *message) {
   }
 }
 
+namespace {
+const std::size_t kMaxPluginOpenFiles = 64;
+
+bool resolve_plugin_sandbox_path(const std::string &raw_name,
+                                 std::string &resolved) {
+  if (raw_name.empty() || raw_name.size() > 4096 ||
+      raw_name.find('\0') != std::string::npos ||
+      raw_name.find('\\') != std::string::npos || raw_name[0] == '/') {
+    return false;
+  }
+  const char *env_dir = std::getenv("YPC_SGX_FILE_DIR");
+  const std::string base_dir =
+      (env_dir != NULL && env_dir[0] != '\0') ? std::string(env_dir) : ".";
+  struct stat base_st = {};
+  if (::stat(base_dir.c_str(), &base_st) != 0 || !S_ISDIR(base_st.st_mode)) {
+    return false;
+  }
+
+  std::string current = base_dir;
+  std::size_t pos = 0;
+  while (pos < raw_name.size()) {
+    const std::size_t slash = raw_name.find('/', pos);
+    const std::string segment =
+        (slash == std::string::npos) ? raw_name.substr(pos)
+                                     : raw_name.substr(pos, slash - pos);
+    if (segment.empty() || segment == "." || segment == "..") {
+      return false;
+    }
+    current.push_back('/');
+    current += segment;
+    struct stat st = {};
+    if (::lstat(current.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+      return false;
+    }
+    if (slash == std::string::npos) {
+      break;
+    }
+    pos = slash + 1;
+  }
+  resolved = current;
+  return true;
+}
+} // namespace
+
 extern "C" uint32_t fopen_ocall(const char *filename, std::size_t len,
                                  uint32_t mode) {
   fid_parser_plugin_instance *instance = active_instance();
-  if (instance == NULL || filename == NULL) {
+  if (instance == NULL || filename == NULL || len == 0) {
     return 0;
   }
   try {
+    if (instance->files.size() >= kMaxPluginOpenFiles) {
+      return 0;
+    }
+    const std::string raw_name(filename, len);
+    std::string path;
+    if (!resolve_plugin_sandbox_path(raw_name, path)) {
+      return 0;
+    }
+
     std::ios_base::openmode open_mode = static_cast<std::ios_base::openmode>(0);
     if ((mode & ypc::ios_base::app) != 0) open_mode |= std::ios_base::app;
     if ((mode & ypc::ios_base::ate) != 0) open_mode |= std::ios_base::ate;
@@ -738,13 +793,15 @@ extern "C" uint32_t fopen_ocall(const char *filename, std::size_t len,
     if ((mode & ypc::ios_base::out) != 0) open_mode |= std::ios_base::out;
     if ((mode & ypc::ios_base::trunc) != 0) open_mode |= std::ios_base::trunc;
 
-    const std::string path(filename, len);
+    struct stat pre_st = {};
+    const bool existed_before = (::lstat(path.c_str(), &pre_st) == 0);
+
     std::unique_ptr<std::fstream> stream(new std::fstream());
     stream->open(path.c_str(), open_mode);
     if (!stream->is_open()) {
       return 0;
     }
-    if (cleanup_created_files_enabled() &&
+    if (!existed_before && cleanup_created_files_enabled() &&
         (mode & (ypc::ios_base::out | ypc::ios_base::trunc)) != 0) {
       try {
         instance->created_files.insert(path);

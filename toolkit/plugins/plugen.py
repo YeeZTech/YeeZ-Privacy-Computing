@@ -1,9 +1,37 @@
 #!/usr/bin/python3
-import os;
-import sys;
-import json;
-import argparse;
-import pathlib;
+import os
+import re
+import sys
+import json
+import argparse
+import pathlib
+import subprocess
+
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}$")
+_ALLOWED_TYPES = {
+    "int", "int8_t", "int16_t", "int32_t", "int64_t",
+    "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+    "float", "double", "bool", "std::string",
+}
+
+
+def validate_identifier(value, label):
+    if not isinstance(value, str) or not _IDENT_RE.match(value):
+        raise ValueError(f"Invalid {label}: {value!r}")
+    return value
+
+
+def validate_type(value, label):
+    if not isinstance(value, str) or value not in _ALLOWED_TYPES:
+        raise ValueError(f"Unsupported {label}: {value!r}")
+    return value
+
+
+def validate_table_or_col(value, label):
+    if not isinstance(value, str) or not _TABLE_RE.match(value):
+        raise ValueError(f"Invalid {label}: {value!r}")
+    return value
 
 current_file = os.path.abspath(__file__)
 current_dir = os.path.dirname(current_file)
@@ -79,9 +107,8 @@ def generate_reader_file(target_dir, name, config):
 def build_all(target_dir, config):
     build_dir = os.path.join(target_dir, "build")
     os.mkdir(build_dir)
-    cmd = "cd {} && cmake ../ && make".format(build_dir)
-    os.system(cmd)
-    pass
+    subprocess.run(["cmake", "../"], cwd=build_dir, check=True)
+    subprocess.run(["make"], cwd=build_dir, check=True)
 
 def check_target_dir(target_dir):
     td = "";
@@ -141,16 +168,27 @@ if __name__ == "__main__":
     parser.add_argument('--target-dir', type=pathlib.Path, help='plugin output directory');
     parser.add_argument('--config', type=pathlib.Path, help='JSON configuration file');
     args = parser.parse_args()
+    plugin_name = validate_identifier(args.name, "plugin name")
+    conf = get_config(args.config)
+    if conf.get("type") not in ("csv", "mysql"):
+        raise ValueError(f"Invalid config type: {conf.get('type')!r}")
+    if conf["type"] == "mysql":
+        validate_table_or_col(conf.get("table_name"), "table_name")
+    for item in conf.get("schema", []):
+        validate_identifier(item.get("name"), "schema item name")
+        validate_type(item.get("type"), "schema item type")
+        if conf["type"] == "mysql":
+            validate_identifier(item.get("col"), "schema item col")
+            validate_table_or_col(item.get("colname"), "schema item colname")
+
     target_dir = check_target_dir(args.target_dir)
-    target_dir = os.path.join(target_dir, args.name)
+    target_dir = os.path.join(target_dir, plugin_name)
     if os.path.exists(target_dir):
         print("{} already exist!".format(target_dir))
-        exit()
+        sys.exit(1)
     os.mkdir(target_dir)
 
-    conf = get_config(args.config)
-    # TODO we should make args.name valid
-    generate_user_data_type(target_dir, conf, args.name)
+    generate_user_data_type(target_dir, conf, plugin_name)
 
     generate_top_cmake(target_dir, args.name)
     generate_reader_file(target_dir, args.name, conf)

@@ -6,45 +6,71 @@
 #include <string>
 
 void *create_item_reader(const char *file_path, int len) {
-  std::ifstream *s = new std::ifstream(file_path);
-
+  if (file_path == nullptr || len <= 0) {
+    return nullptr;
+  }
+  std::string path(file_path, static_cast<size_t>(len));
+  auto *s = new std::ifstream(path);
+  if (!s->is_open()) {
+    delete s;
+    return nullptr;
+  }
   return s;
 }
 
 int reset_for_read(void *handle) {
-  if (!handle) {
+  if (handle == nullptr) {
     return -1;
   }
-  std::ifstream *is = (std::ifstream *)handle;
+  auto *is = static_cast<std::ifstream *>(handle);
   is->clear();
+  is->seekg(0, std::ifstream::beg);
   return 0;
 }
 
 int read_item_data(void *handle, char *buf, int *len) {
-  if (!handle) {
-    return -1;
-  }
-  if (!buf) {
+  if (handle == nullptr || len == nullptr) {
     return -1;
   }
 
   std::string s;
-  std::ifstream *is = (std::ifstream *)handle;
-  std::getline(*is, s);
-  memcpy(buf, s.c_str(), s.size());
-  *len = s.size();
+  auto *is = static_cast<std::ifstream *>(handle);
+  if (!std::getline(*is, s)) {
+    return 1;
+  }
+  if (s.size() > static_cast<size_t>(INT32_MAX)) {
+    return -1;
+  }
+  const int needed = static_cast<int>(s.size());
+  const int capacity = *len;
+  *len = needed;
+  if (buf != nullptr) {
+    if (capacity < needed) {
+      return -1;
+    }
+    if (needed > 0) {
+      memcpy(buf, s.data(), s.size());
+    }
+  }
 
   return 0;
 }
 
 int close_item_reader(void *handle) {
-  std::ifstream *is = (std::ifstream *)handle;
+  if (handle == nullptr) {
+    return 0;
+  }
+  auto *is = static_cast<std::ifstream *>(handle);
   is->close();
+  delete is;
   return 0;
 }
 
 uint64_t get_item_number(void *handle) {
-  std::ifstream *is = (std::ifstream *)handle;
+  if (handle == nullptr) {
+    return 0;
+  }
+  auto *is = static_cast<std::ifstream *>(handle);
   is->seekg(0, is->beg);
   uint64_t n = 0;
   std::string s = "s";

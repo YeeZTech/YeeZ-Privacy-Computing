@@ -67,14 +67,21 @@ std::string paged_https_extractor_impl::request(const std::string &url) {
 
   curl = curl_easy_init();
   std::string response_string;
-  if (curl) {
+  if (curl != nullptr) {
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeFunction);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response_string);
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+    curl_easy_setopt(curl, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
 
     res = curl_easy_perform(curl);
     if (res != CURLE_OK) {
-      LOG(ERROR) << "curl_easy_perform() failed: %s\n", curl_easy_strerror(res);
+      LOG(ERROR) << "curl_easy_perform() failed: " << curl_easy_strerror(res);
     }
 
     /* always cleanup */
