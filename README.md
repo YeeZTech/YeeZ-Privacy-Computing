@@ -17,6 +17,11 @@ In the figure, the trusted third party can choose to be a blockchain network. As
 
 ## Documentation
 - [Fidelius: YeeZ Privacy Protection for Data Collaboration - A Blockchain based Solution](https://download.yeez.tech/doc/Fidelius_Introduction.pdf)
+- [Build & Install Guide (PreRelease / Release)](./doc/Release_EN.md)
+- [Build & Install Guide (Debug Simulation Mode)](./doc/Debug_EN.md)
+- [Developer Guide](./doc/Developer_EN.md)
+- [Parser Plugin Development (ZH)](./doc/ParserPlugin_ZH.md)
+- [CMake Build Reference (ZH)](./doc/Compile-ZH.md)
 
 ## Publication
 The Fidelius system is described in the following publication:
@@ -34,12 +39,14 @@ Wang, Chenmin, Chunhua Su, Zhenxing Hu, Xuepeng Fan, and Yulong Zeng. "Fidelius:
 ```
 
 ## Quick Start
-Fidelius runs on Intel SGX and requires confirmation that the hardware environment is equipped with a supported central processing unit (CPU), BIOS settings, and the installation of drivers and related software. Even without the required hardware environment, the debug version can still run after installing the Intel SGX SDK.
+Fidelius runs on Intel SGX and requires confirmation that the hardware environment is equipped with a supported central processing unit (CPU), BIOS settings, and the installation of drivers and related software. Even without the required hardware environment, the debug simulation version can still run after installing the Intel SGX SDK.
 
- Please refer to the [documentation](./doc/Release_EN.md) to compile and run Fidelius.
+- **SGX Hardware (`PreRelease` / `Release`)**: Please refer to [Release_EN.md](./doc/Release_EN.md) to compile and run Fidelius. Note that repository signing keys have been removed for security; `PreRelease` requires external separated `KEYMGR`/`APPLET` signing keys (or explicit `YPC_ALLOW_EPHEMERAL_DEV_KEYS=ON` for local testing), and `Release` uses two-step offline signing.
+- **Simulation Mode (`Debug`, no SGX hardware required)**: Please refer to [Debug_EN.md](./doc/Debug_EN.md).
 
 ## Advanced Use
-- [developer documentation](./doc/Developer_ZH.md)
+- [developer documentation](./doc/Developer_EN.md)
+- [parser plugin development (ZH)](./doc/ParserPlugin_ZH.md)
 - [doxygen documentation](https://doc-fidelius.yeez.tech/index.html)
 - [wiki documentation](https://doc-dianshu.yeez.tech/index.php/Fidelius)
 
@@ -51,7 +58,7 @@ The `YeeZ-Privacy-Computing` binaries (i.e. all code inside of the `toolkit` dir
 ## How to contribute
 If you want to contribute to this project, feel free to create an issue at our Issue page (e.g., documentation, new idea and proposal).
 
-This is an active open source project for everyone, and we are open to everyone who want to use this system or contribute to it.
+This is an active open source project for everyone, and we are open to everyone who wants to use this system or contribute to it.
 ## Contributors
 <a href="https://github.com/YeeZTech/YeeZ-Privacy-Computing/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=YeeZTech/YeeZ-Privacy-Computing" />

@@ -1,89 +1,137 @@
-# 编译Fidelius
+# 编译 Fidelius
 
-注意：本文内容仅适合Fidelius的开发者，如果您只是需要使用Fidelius或基于Fidelius进行开发，请直接安装二进制文件！
+注意：本文内容仅适合 Fidelius 的开发者，如果您只是需要使用 Fidelius 或基于 Fidelius 进行开发，请直接安装二进制文件或参考 [Release_ZH.md](./Release_ZH.md)！
 
 ## 简介
-Fidelius的构建系统使用CMake（>=3.12)。
+Fidelius 的构建系统使用 CMake（>= 3.12），根目录提供便捷脚本 `build.sh`。
 
 ## 获取源代码
 
-`git clone https://github.com/YeeZTech/YeeZ-Privacy-Computing.git`
+```bash
+git clone https://github.com/YeeZTech/YeeZ-Privacy-Computing.git
+cd YeeZ-Privacy-Computing
+git submodule update --init
+```
 
-`git submodule update --init`
+## 编译 Fidelius
 
-## 编译Fidelius
+### 1. 编译 Debug 版本（仿真模式，无需 SGX 硬件）
 
-### 编译Debug版本
+`Debug` 模式会自动在构建目录生成临时开发签名私钥：
 
-生成编译脚本
+```bash
+# 使用 build.sh
+./build.sh compile-project debug
 
-`cmake -DSGX_MODE=Debug -S . -B ./build_debug `
+# 或直接使用 CMake
+cmake -DCMAKE_BUILD_TYPE=Debug -DSGX_MODE=Debug -DSGX_HW=OFF -S . -B ./build/debug
+cmake --build ./build/debug -j
+```
 
-除了生成相应的编译脚本（Makefile）之外，这一命令还会下载必要的依赖项，如`fflib`, `pybind11`, `google-test`等，并对依赖项进行编译。
-接下来，可以进行编译：
+### 2. 编译 PreRelease / Release 版本（SGX 硬件模式）
 
-`cmake --build ./build_debug`
+为避免公开共享私钥风险，仓库中已移除所有内置 `.pem` 签名私钥，并强制区分 `KEYMGR` 与 `APPLET` 签名角色。`PreRelease` 模式下未配置私钥且未显式开启临时私钥开关时，CMake 将直接报错中止（Fail-Fast）。请按实际使用场景选择以下三种方案：
 
-如果需要并行编译，可以增加`-j`选项。
+#### 场景 A：本地开发 / 测试（临时测试私钥，不兼容存量历史 key）
+```bash
+# 使用 build.sh（环境变量方式）
+YPC_ALLOW_EPHEMERAL_DEV_KEYS=ON ./build.sh compile-project prerelease
 
-### 编译其他版本
+# 或使用 build.sh（透传 CMake 参数）
+./build.sh compile-project prerelease -DYPC_ALLOW_EPHEMERAL_DEV_KEYS=ON
 
-在生成编译脚本时，可以指定`SGX_MODE`为`Debug`， `PreRelease`及`Release`，相应的，`SGX_HW`分别设置为`Off`, `On`及`On`。
-更进一步的，可以通过`CMAKE_BUILD_TYPE`指定非SGX部分的版本，若不指定，则根据SGX_MODE指定。
+# 或直接使用 CMake
+cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo -DYPC_ALLOW_EPHEMERAL_DEV_KEYS=ON -S . -B ./build/prerelease
+cmake --build ./build/prerelease -j
+```
+> 临时私钥位于 `build/prerelease/sgx_dev_keys/`，清空构建目录后会重新生成并改变 `MRSIGNER`，仅限本地测试。
+
+#### 场景 B：PreRelease 外置分离私钥（预发环境 / 兼容已有存量 key pair）
+在仓库外准备两把独立 RSA-3072（`e=3`）私钥（`chmod 600`）；其中 `YPC_KEYMGR_SIGN_KEY` 指向原有 `keymgr` 私钥时，可 100% 兼容历史 `ISVSVN=0` 密封的密钥：
+```bash
+# 生成独立 applet 私钥示例
+mkdir -p ~/.ypc-keys && chmod 700 ~/.ypc-keys
+openssl genrsa -out ~/.ypc-keys/applet_private.pem -3 3072 && chmod 600 ~/.ypc-keys/applet_private.pem
+
+# 使用 build.sh（环境变量方式）
+export YPC_KEYMGR_SIGN_KEY="$HOME/.ypc-keys/keymgr_private.pem"
+export YPC_APPLET_SIGN_KEY="$HOME/.ypc-keys/applet_private.pem"
+./build.sh compile-project prerelease
+
+# 或直接使用 CMake
+cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo   -DYPC_KEYMGR_SIGN_KEY="$HOME/.ypc-keys/keymgr_private.pem"   -DYPC_APPLET_SIGN_KEY="$HOME/.ypc-keys/applet_private.pem"   -S . -B ./build/prerelease
+cmake --build ./build/prerelease -j
+```
+
+#### 场景 C：Release 生产两步离线签名（构建机无需私钥）
+1. 在离线签名机导出 `keymgr_public_key.pem` 与 `applet_public_key.pem` 并计算各自的 64 位十六进制 `MRSIGNER`（计算命令见 [Release_ZH.md](./Release_ZH.md)）。
+2. 在构建机编译并导出待签哈希至 `./hash_hex`：
+```bash
+./build.sh compile-project release   -DYPC_TRUSTED_KEYMGR_MRSIGNER="<64-hex-keymgr-mrsigner>"   -DYPC_TRUSTED_APPLET_MRSIGNER="<64-hex-applet-mrsigner>"
+```
+3. 将 `./hash_hex` 传至离线签名机，用双分离私钥签名：
+```bash
+./build.sh sign-enclave-hash /secure/keymgr_private.pem /secure/applet_private.pem ./hash_hex
+```
+4. 将签名结果传回构建机，合成 `lib/*.signed.so` 并安装：
+```bash
+./build.sh create-signed-so ./hash_hex
+cmake --install build/release
+```
+
+### 常用 CMake / 环境变量说明
+- `SGX_MODE`：`Debug`、`PreRelease`、`Release`（由 `CMAKE_BUILD_TYPE` 自动映射：`Debug` -> `Debug`，`RelWithDebInfo` -> `PreRelease`，`Release` -> `Release`）。
+- `YPC_KEYMGR_SIGN_KEY` / `YPC_APPLET_SIGN_KEY`：支持 `-D...` 或同名环境变量传入外部签名私钥。
+- `YPC_ALLOW_EPHEMERAL_DEV_KEYS`：默认 `OFF`，支持 `-D...=ON` 或同名环境变量在 `PreRelease` 启用临时测试私钥。
+- `YPC_SIGNATURE_PROTOCOL_V2`：默认 `ON`（域分离 + `model_hash` 绑定），设为 `OFF` 可切回 v1 兼容模式。
+- `YPC_TRUSTED_KEYMGR_MRSIGNER` / `YPC_TRUSTED_APPLET_MRSIGNER`：`Release` 两步离线双私钥签名时分别指定受信任的 64 位十六进制 `MRSIGNER`。
+- `YPC_SGX_LVI_MITIGATION`：默认 `AUTO`（检测到支持 `-mlfence-after-load=yes` 的 binutils 时自动开启 `LOAD` 缓解，可选 `LOAD`/`CF`/`OFF`）。
+- `FID_REGISTRY_SIGN_KEY` / `FID_REGISTRY_TRUSTED_PUBKEY_FILE`：构建期自动签名解析器注册表片段，以及固化 `fid_analyzer` 默认验签公钥（详见 [ParserPlugin_ZH.md](./ParserPlugin_ZH.md)）。
 
 ## 测试
 
 ### 单元测试
-使用CTest运行所有单元测试
-
-`cd ./build_debug`
-`ctest `
-
-也可以在`bin/`目录下执行相应的测试程序
+使用 CTest 运行所有单元测试：
+```bash
+cd ./build/debug
+ctest
+```
+也可以在 `bin/` 目录下执行相应的测试程序。
 
 ### 测试覆盖
-在已经安装了`locv`的情况下，会在`CMAKE_BUILD_TYPE`为`Debug`时自动开启测试覆盖功能，可以执行
+在已经安装了 `lcov` 的情况下，会在 `CMAKE_BUILD_TYPE` 为 `Debug` 时自动开启测试覆盖功能，可以执行：
+```bash
+cmake --build ./build/debug -t coverage
 ```
-cmake --build ./build_debug -t coverage
-```
-获得测试覆盖报告（位于`build_debug/coverage/index.html`），可以使用浏览器打开该报告。
+获得测试覆盖报告（位于 `build/debug/coverage/index.html`），可以使用浏览器打开该报告。
 
 ### CDash
-可以使用如下命令生成一份测试报告，并将测试报告上传至[CDash](https://my.cdash.org/index.php?project=Fidelius)。
+可以使用如下命令生成一份测试报告，并将测试报告上传至 [CDash](https://my.cdash.org/index.php?project=Fidelius)：
 
-仅提交测试报告时的命令如下
+仅提交测试报告时的命令如下：
+```bash
+cd build/debug && ctest --dashboard Experimental
 ```
-cd build_debug && ctest --dashboard Experimental
+同时进行构建、测试及提交测试报告的命令如下：
+```bash
+cmake --build ./build/debug --target Experimental
 ```
-同时进行构建、测试及提交测试报告的命令如下
-```
-cmake --build ./build_debug --target Experimental
-```
-
-TODO: 需要进一步定期生成测试报告
 
 ## 安装
-在生成编译脚本时，可以通过`-DCMAKE_INSTALL_PREFIX` 指定安装目录，若不指定，则会安装到系统目录。
+在生成编译脚本时，可以通过 `-DCMAKE_INSTALL_PREFIX` 指定安装目录（使用 `build.sh` 时可通过环境变量 `YPC_INSTALL_PREFIX` 指定，默认为 `$HOME/install`）。
 
-可以同时安装`Debug`版本和`Release`版本，安装文件不会冲突。
+可以同时安装 `Debug` 版本和 `Release` 版本，安装文件不会冲突。
 
 ## 打包
-使用CPack进行打包，
+使用 CPack 进行打包：
+```bash
+cd ./build/debug && cpack -G "DEB;7Z;ZIP"
 ```
-cd ./build_debug && cpack -G "DEB;7Z;ZIP"
-```
-注意，该命令为打包debug版本。
-
-由于可以在SGX和非SGX环境下运行，因此打包时需要生成两个不同的安装包。
-
-TODO: 需要设置`CPACK_DEBIAN_PACKAGE_DEPENDS`，否则不能自动安装依赖项。
+生产 Debian 打包可使用脚本 [tools/build_deb.sh](../tools/build_deb.sh)（支持 `--prepare-signing` / `--signing-dir` 两步离线签名）。
 
 ## FAQ
 
-1. Q: 每次构建CMake时GoogleTest的检查太慢
+1. Q: 每次构建 CMake 时 GoogleTest 的检查太慢
 
-    A: 每次构建脚本时，都会检查GoogleTest是否更新了，在网络状况不太好的情况下，会比较慢。可以在另一个目录下clone整个GoogleTest，然后讲这个目录配置到环境变量GTEST_REPO中，例如：
-    `export GTEST_REPO=/home/user/git/googletest`
-
-
-
+   A: 每次构建脚本时，都会检查 GoogleTest 是否更新了，在网络状况不太好的情况下，会比较慢。可以在另一个目录下 clone 整个 GoogleTest，然后将这个目录配置到环境变量 `GTEST_REPO` 中，例如：
+   `export GTEST_REPO=/home/user/git/googletest`

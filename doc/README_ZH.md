@@ -17,6 +17,9 @@ Fidelius 基于“数据可用不可见”思想，推出了面向数据合作�
 
 ## 文档
 - [Fidelius：面向数据合作的隐私保护区块链解决方案](https://download.yeez.tech/doc/Fidelius_Introduction.pdf)
+- [编译安装指南（PreRelease / Release）](./Release_ZH.md)
+- [编译安装指南（Debug 仿真模式）](./Debug_ZH.md)
+- [开发者 CMake 编译参考](./Compile-ZH.md)
 
 ## 学术论文
 Fidelius 相关研究已发表于以下学术论文：
@@ -40,6 +43,7 @@ Fidelius 基于 Intel SGX 运行，需确认硬件环境配备了支持的中央
 
 ## 进阶使用
 - Fidelius 的 [开发者文档](./Developer_ZH.md)
+- Fidelius 的 [解析插件开发文档](./ParserPlugin_ZH.md)
 - Fidelius 的 [doxygen 文档](https://doc-fidelius.yeez.tech/index.html)
 - Fidelius 的 [wiki 文档](https://doc-dianshu.yeez.tech/index.php/Fidelius)
 <!--### 测试-->
@@ -49,7 +53,7 @@ Fidelius 基于 Intel SGX 运行，需确认硬件环境配备了支持的中央
 <!--```-->
 
 ## 授权
-`YeeZ-Privacy-Computing`库(即`toolkit`目录下的所有代码) 根据 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 获得许可，同时也包括我们存储库中的`COPYING.APACHE`文件。
+`YeeZ-Privacy-Computing` 库（即 `toolkit` 目录之外的所有代码）根据 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 获得许可，同时也包括我们存储库中的`COPYING.APACHE`文件。
 
 `YeeZ-Privacy-Computing`二进制文件(即`toolkit`目录下的所有代码) 根据 [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.en.html) 获得授权，同时也包括我们存储库中的`COPYING`文件。
 
