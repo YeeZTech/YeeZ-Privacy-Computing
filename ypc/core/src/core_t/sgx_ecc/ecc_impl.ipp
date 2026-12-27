@@ -1,3 +1,20 @@
+#include "ypc/stbox/exception.h"
+#include <exception>
+
+#define ECC_ECALL_CATCH(fn_name)                                               \
+  catch (const stbox::st_error &e) {                                           \
+    LOG(ERROR) << fn_name << " got st_error: " << e.what();                    \
+    return static_cast<uint32_t>(e.status());                                  \
+  }                                                                            \
+  catch (const std::exception &e) {                                            \
+    LOG(ERROR) << fn_name << " got exception: " << e.what();                   \
+    return static_cast<uint32_t>(stbox::stx_status::error_unexpected);         \
+  }                                                                            \
+  catch (...) {                                                                \
+    LOG(ERROR) << fn_name << " got unknown exception";                         \
+    return static_cast<uint32_t>(stbox::stx_status::error_unexpected);         \
+  }
+
 uint64_t stbox_ecc_version() { return YPC_ECC_T_VERSION.data(); }
 uint32_t get_ecc_public_key_size() { return ecc::get_public_key_size(); }
 uint32_t get_ecc_sealed_private_key_size() {
@@ -9,6 +26,7 @@ uint32_t get_ecc_signature_size() { return ecc::get_signature_size(); }
 uint32_t generate_ecc_key_pair(uint8_t *public_key, uint32_t pkey_size,
                                uint8_t *sealed_private_key,
                                uint32_t sealed_size) {
+  try {
   if (public_key == NULL || sealed_private_key == NULL) {
     return SGX_ERROR_OUT_OF_MEMORY;
   }
@@ -43,11 +61,14 @@ uint32_t generate_ecc_key_pair(uint8_t *public_key, uint32_t pkey_size,
   }
   return sealer::seal_data(skey.data(), skey.size(), sealed_private_key,
                            sealed_size);
+  }
+  ECC_ECALL_CATCH("generate_ecc_key_pair")
 }
 
 uint32_t generate_ecc_pkey_from_sealed_skey(uint8_t *sealed_key,
                                             uint32_t sealed_size, uint8_t *pkey,
                                             uint32_t pkey_size) {
+  try {
   if (sealed_key == NULL || pkey == NULL) {
     return stbox::stx_status::invalid_parameter;
   }
@@ -68,11 +89,14 @@ uint32_t generate_ecc_pkey_from_sealed_skey(uint8_t *sealed_key,
       ecc::generate_pkey_from_skey(skey.data(), skey.size(), pkey, pkey_size);
 
   return se_ret;
+  }
+  ECC_ECALL_CATCH("generate_ecc_pkey_from_sealed_skey")
 }
 
 uint32_t sign_message(uint8_t *sealed_private_key, uint32_t sealed_size,
                       uint8_t *data, uint32_t data_size, uint8_t *sig,
                       uint32_t sig_size) {
+  try {
   if (sealed_private_key == NULL || sig == NULL ||
       (data_size > 0 && data == NULL)) {
     return stbox::stx_status::invalid_parameter;
@@ -91,11 +115,14 @@ uint32_t sign_message(uint8_t *sealed_private_key, uint32_t sealed_size,
   }
   return ecc::sign_message(skey.data(), skey.size(), data, data_size, sig,
                            sig_size);
+  }
+  ECC_ECALL_CATCH("sign_message")
 }
 
 uint32_t verify_signature(uint8_t *data, uint32_t data_size, uint8_t *sig,
                           uint32_t sig_size, uint8_t *public_key,
                           uint32_t pkey_size) {
+  try {
   if (sig == NULL || public_key == NULL || (data_size > 0 && data == NULL)) {
     return stbox::stx_status::invalid_parameter;
   }
@@ -111,6 +138,8 @@ uint32_t verify_signature(uint8_t *data, uint32_t data_size, uint8_t *sig,
   }
   return ecc::verify_signature(data, data_size, sig, sig_size, public_key,
                                pkey_size);
+  }
+  ECC_ECALL_CATCH("verify_signature")
 }
 
 uint32_t get_encrypted_message_size(uint32_t data_size) {
@@ -120,6 +149,7 @@ uint32_t get_encrypted_message_size(uint32_t data_size) {
 uint32_t encrypt_message(uint8_t *public_key, uint32_t pkey_size, uint8_t *data,
                          uint32_t data_size, uint8_t *cipher,
                          uint32_t cipher_size) {
+  try {
   if (public_key == NULL || cipher == NULL ||
       (data_size > 0 && data == NULL)) {
     return stbox::stx_status::invalid_parameter;
@@ -132,6 +162,8 @@ uint32_t encrypt_message(uint8_t *public_key, uint32_t pkey_size, uint8_t *data,
   return ecc::encrypt_message_with_prefix(
       public_key, pkey_size, data, data_size, ypc::utc::crypto_prefix_arbitrary,
       cipher, cipher_size);
+  }
+  ECC_ECALL_CATCH("encrypt_message")
 }
 
 uint32_t get_decrypted_message_size(uint32_t cipher_size) {
@@ -141,6 +173,7 @@ uint32_t get_decrypted_message_size(uint32_t cipher_size) {
 uint32_t decrypt_message(uint8_t *sealed_private_key, uint32_t sealed_size,
                          uint8_t *cipher, uint32_t cipher_size, uint8_t *data,
                          uint32_t data_size) {
+  try {
   if (sealed_private_key == NULL || cipher == NULL ||
       (data_size > 0 && data == NULL)) {
     return stbox::stx_status::invalid_parameter;
@@ -157,4 +190,6 @@ uint32_t decrypt_message(uint8_t *sealed_private_key, uint32_t sealed_size,
                                             cipher_size, data, data_size,
                                             ypc::utc::crypto_prefix_arbitrary);
   return se_ret;
+  }
+  ECC_ECALL_CATCH("decrypt_message")
 }

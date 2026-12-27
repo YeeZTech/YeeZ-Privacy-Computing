@@ -8,9 +8,12 @@
 
 namespace stbox {
 const char *status_string(uint32_t status) {
-  if (0U == (status & 0x10000)) {
+  if (status == 0U) {
+    return "success";
+  }
+  if (0U != (status & 0x10000U)) {
 #define ATT_STATUS(a, b)                                                       \
-  case b | 0x10000:                                                            \
+  case ((b) == 0 ? 0U : ((b) | 0x10000U)):                                     \
     return #a;
 
     switch (status) {
@@ -20,8 +23,8 @@ const char *status_string(uint32_t status) {
     }
 
 #undef ATT_STATUS
-  } else {
-    switch (status) {
+  }
+  switch (status) {
 #ifdef YPC_ENABLE_SGX
 #define SGX_STATUS(n)                                                          \
   case n:                                                                      \
@@ -29,9 +32,7 @@ const char *status_string(uint32_t status) {
 #include "ypc/stbox/sgx_status.def"
 #undef SGX_STATUS
 #endif
-    default:
-      return "unknown sgx status";
-    }
+  default:
     return "unknown sgx status";
   }
 }
