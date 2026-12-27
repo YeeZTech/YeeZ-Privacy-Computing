@@ -26,11 +26,24 @@
 #include "ypc/core_t/analyzer/var/internal_key_var.h"
 
 namespace ypc {
+namespace internal {
+template <typename T> class has_reset_result {
+  template <typename U>
+  static auto test(int)
+      -> decltype(std::declval<U &>().reset_result(), std::true_type());
+  template <typename> static std::false_type test(...);
+
+public:
+  static constexpr bool value = decltype(test<T>(0))::value;
+};
+
+} // namespace internal
+
 template <typename Crypto, typename DataSession, typename ParserT,
           typename Result, typename ModelT = void,
-          template <typename> class DataAllowancePolicy = ignore_data_allowance,
+          template <typename> class DataAllowancePolicy = check_data_allowance,
           template <typename> class ModelAllowancePolicy =
-              ignore_model_allowance>
+              check_model_allowance>
 class algo_wrapper
     : virtual public internal::algo_interface<
           Crypto, DataSession, ParserT, Result, ModelT, DataAllowancePolicy,
@@ -58,6 +71,20 @@ class algo_wrapper
       !std::is_same<DataSession, noinput_data_stream>::value;
   static constexpr bool kNeedsModel = !std::is_same<ModelT, void>::value;
 
+  template <typename R = Result,
+            typename std::enable_if<internal::has_reset_result<R>::value,
+                                    int>::type = 0>
+  void reset_result_impl() {
+    Result::reset_result();
+  }
+
+  template <typename R = Result,
+            typename std::enable_if<!internal::has_reset_result<R>::value,
+                                    int>::type = 0>
+  void reset_result_impl() {
+    internal::result_var::reset_result_var();
+  }
+
   void reset_task_state() {
     keymgr_session_t::close_keymgr_session();
     parser_interface_t::reset_parser();
@@ -65,7 +92,8 @@ class algo_wrapper
     data_hash_interface_t::reset_data_hash();
     model_interface_t::reset_model();
     algo_interface_t::reset_algo_state();
-    Result::reset_result();
+    internal::internal_key_var<Crypto>::reset_internal_key();
+    reset_result_impl();
     m_datasource_ready = false;
     m_model_ready = false;
     m_state = task_state::idle;
@@ -147,7 +175,8 @@ public:
         reset_task_state();
         return ret;
       }
-      LOG(INFO) << "init keymgr session done, start create_parser";
+      LOG(INFO) << "init keymgr session done, rotate internal key and create_parser";
+      internal::internal_key_var<Crypto>::rotate_internal_key();
       ret = parser_interface_t::create_parser();
       if (ret != 0) {
         LOG(ERROR) << "create_parser failed: " << stbox::status_string(ret);

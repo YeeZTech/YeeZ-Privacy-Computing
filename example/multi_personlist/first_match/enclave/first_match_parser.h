@@ -59,7 +59,7 @@ public:
 
     bytes result;
     for (auto it : mo.values()) {
-      stbox::printf("found\n");
+      // Match branch intentionally not printed outside enclave (H-10)
       result += it.get<XM>();
       result += " : ";
       result += it.get<ZJHM>();

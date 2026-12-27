@@ -41,8 +41,7 @@ public:
       result += "\n";
     }
 
-    LOG(INFO) << "result is: "
-              << std::string((const char *)result.data(), result.size());
+    // Sensitive inference result intentionally not logged outside enclave (H-10)
     return result;
   }
 

@@ -5,12 +5,14 @@
 #include <cstdint>
 #include <fstream>
 
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <glog/logging.h>
 #include <memory>
 #include <mutex>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <unordered_map>
 
 extern "C" {
@@ -49,24 +51,45 @@ bool resolve_sandbox_file_path(const std::string &raw_name,
                                std::string &resolved) {
   if (raw_name.empty() || raw_name.size() > 4096 ||
       raw_name.find('\0') != std::string::npos ||
-      raw_name.find('\\') != std::string::npos || raw_name[0] == '/') {
+      raw_name.find('\\') != std::string::npos) {
     return false;
   }
   const char *env_dir = std::getenv("YPC_SGX_FILE_DIR");
-  std::string base_dir =
+  std::string raw_base =
       (env_dir != nullptr && env_dir[0] != '\0') ? std::string(env_dir) : ".";
+  char real_base_buf[PATH_MAX];
+  if (::realpath(raw_base.c_str(), real_base_buf) == nullptr) {
+    return false;
+  }
+  std::string base_dir(real_base_buf);
   struct stat base_st = {};
   if (::stat(base_dir.c_str(), &base_st) != 0 || !S_ISDIR(base_st.st_mode)) {
     return false;
   }
 
+  std::string rel_name = raw_name;
+  if (raw_name[0] == '/') {
+    // Allow absolute paths only when they strictly stay within the canonical
+    // sandbox root (YPC_SGX_FILE_DIR or current working directory), preserving
+    // compatibility with workspace/<taskId>/output paths while blocking escape.
+    if (base_dir == "/") {
+      return false;
+    }
+    const std::string prefix = base_dir + "/";
+    if (raw_name.size() <= prefix.size() ||
+        raw_name.compare(0, prefix.size(), prefix) != 0) {
+      return false;
+    }
+    rel_name = raw_name.substr(prefix.size());
+  }
+
   std::string current = base_dir;
   size_t pos = 0;
-  while (pos < raw_name.size()) {
-    const size_t slash = raw_name.find('/', pos);
+  while (pos < rel_name.size()) {
+    const size_t slash = rel_name.find('/', pos);
     const std::string segment =
-        (slash == std::string::npos) ? raw_name.substr(pos)
-                                     : raw_name.substr(pos, slash - pos);
+        (slash == std::string::npos) ? rel_name.substr(pos)
+                                     : rel_name.substr(pos, slash - pos);
     if (segment.empty() || segment == "." || segment == "..") {
       return false;
     }
