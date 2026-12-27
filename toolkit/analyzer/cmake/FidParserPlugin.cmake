@@ -133,7 +133,7 @@ function(add_fid_parser_plugin)
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fidelius/parser-modules"
     INSTALL_RPATH "\$ORIGIN/../..")
   set_property(TARGET ${FID_TARGET} APPEND_STRING PROPERTY LINK_FLAGS
-    " -Wl,-z,defs -Wl,--disable-new-dtags -Wl,--version-script=${FID_PARSER_PLUGIN_VERSION_SCRIPT}")
+    " -Wl,-z,defs -Wl,-z,relro,-z,now,-z,noexecstack -Wl,--disable-new-dtags -Wl,--version-script=${FID_PARSER_PLUGIN_VERSION_SCRIPT}")
 
   string(REGEX REPLACE "[^A-Za-z0-9_.-]" "_" module_file_stem
          "${FID_MODULE_ID}")
@@ -149,6 +149,7 @@ function(add_fid_parser_plugin)
       "-DEDL_FINGERPRINT=${edl_fingerprint}"
       "-DPLUGIN_FILE=$<TARGET_FILE:${FID_TARGET}>"
       "-DRELATIVE_LIBRARY_PATH=../parser-modules/$<TARGET_FILE_NAME:${FID_TARGET}>"
+      "-DFID_REGISTRY_SIGN_KEY=${FID_REGISTRY_SIGN_KEY}"
       -P "${FID_PARSER_REGISTRY_GENERATOR}"
     DEPENDS ${FID_TARGET} "${FID_PARSER_REGISTRY_GENERATOR}"
       ${edl_fingerprint_DEPENDENCIES}
@@ -177,6 +178,7 @@ function(add_fid_parser_plugin)
     "    \"-DEDL_FINGERPRINT=${edl_fingerprint}\"\n"
     "    \"-DPLUGIN_FILE=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${installed_plugin_rel}\"\n"
     "    \"-DRELATIVE_LIBRARY_PATH=${installed_library_relative}\"\n"
+    "    \"-DFID_REGISTRY_SIGN_KEY=${FID_REGISTRY_SIGN_KEY}\"\n"
     "    -P \"${FID_PARSER_REGISTRY_GENERATOR}\"\n"
     "  RESULT_VARIABLE fid_registry_result)\n"
     "if(NOT fid_registry_result EQUAL 0)\n"
@@ -224,6 +226,7 @@ function(fid_register_parser_enclave)
       "-DENCLAVE_FILE=${FID_ENCLAVE}"
       "-DENCLAVE_NAME=${enclave_name}"
       "-DSGX_SIGNER=${SGX_ENCLAVE_SIGNER}"
+      "-DFID_REGISTRY_SIGN_KEY=${FID_REGISTRY_SIGN_KEY}"
       -P "${FID_PARSER_REGISTRY_GENERATOR}"
     DEPENDS "${FID_ENCLAVE}" ${FID_DEPENDS}
       ${edl_fingerprint_DEPENDENCIES}

@@ -39,7 +39,9 @@ boost::program_options::options_description options() {
       "output result JSON file")("gen-example-input", po::value<std::string>(),
                                  "generate example input parameters JSON file")(
       "parser-registry-dir", po::value<std::vector<std::string>>()->composing(),
-      "append a trusted parser registry fragment directory");
+      "append a trusted parser registry fragment directory")(
+      "registry-pubkey", po::value<std::string>(),
+      "PEM public key file used to enforce offline signatures on parser registry fragments");
   return result;
 }
 
@@ -211,6 +213,16 @@ int main(int argc, char *argv[]) {
     }
 
     fid::parser_registry registry;
+    std::string registry_pubkey;
+#ifdef FID_DEFAULT_REGISTRY_PUBKEY_FILE
+    registry_pubkey = FID_DEFAULT_REGISTRY_PUBKEY_FILE;
+#endif
+    if (arguments.count("registry-pubkey") != 0u) {
+      registry_pubkey = arguments["registry-pubkey"].as<std::string>();
+    }
+    if (!registry_pubkey.empty()) {
+      registry.set_trusted_pubkey_file(registry_pubkey);
+    }
     registry.load(registry_directories);
     const auto selection = registry.select(module_id, input.get<parser_path>(),
                                            input.get<parser_enclave_hash>());

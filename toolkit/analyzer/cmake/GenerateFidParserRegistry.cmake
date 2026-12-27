@@ -57,6 +57,25 @@ if(FID_REGISTRY_KIND STREQUAL "MODULE")
     "}\n")
   file(RENAME "${registry_temp}" "${FID_REGISTRY_OUTPUT}")
   _fid_set_registry_mode("${FID_REGISTRY_OUTPUT}" 0644)
+  if(DEFINED FID_REGISTRY_SIGN_KEY AND NOT "${FID_REGISTRY_SIGN_KEY}" STREQUAL "")
+    find_program(FID_OPENSSL_EXECUTABLE NAMES openssl)
+    if(NOT FID_OPENSSL_EXECUTABLE)
+      message(FATAL_ERROR "openssl is required to sign parser registry fragments")
+    endif()
+    set(sig_temp "${FID_REGISTRY_OUTPUT}.sig.tmp")
+    execute_process(
+      COMMAND "${FID_OPENSSL_EXECUTABLE}" dgst -sha256
+        -sign "${FID_REGISTRY_SIGN_KEY}"
+        -out "${sig_temp}" "${FID_REGISTRY_OUTPUT}"
+      RESULT_VARIABLE sign_result
+      ERROR_VARIABLE sign_error)
+    if(NOT sign_result EQUAL 0)
+      file(REMOVE "${sig_temp}")
+      message(FATAL_ERROR "Failed to sign ${FID_REGISTRY_OUTPUT}: ${sign_error}")
+    endif()
+    file(RENAME "${sig_temp}" "${FID_REGISTRY_OUTPUT}.sig")
+    _fid_set_registry_mode("${FID_REGISTRY_OUTPUT}.sig" 0644)
+  endif()
 elseif(FID_REGISTRY_KIND STREQUAL "ENCLAVE")
   foreach(required ENCLAVE_FILE SGX_SIGNER ENCLAVE_NAME)
     if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
@@ -106,9 +125,44 @@ elseif(FID_REGISTRY_KIND STREQUAL "ENCLAVE")
     string(APPEND mrenclave "${byte}")
   endforeach()
   string(TOLOWER "${mrenclave}" mrenclave)
+  # Extract MRSIGNER, ProdID, ISVSVN, and Debug bit from SIGSTRUCT CSS file
+  find_program(FID_PYTHON3_EXECUTABLE NAMES python3)
+  set(mrsigner "")
+  set(isv_prod_id "0")
+  set(isv_svn "0")
+  set(enclave_debug "false")
+  if(FID_PYTHON3_EXECUTABLE AND EXISTS "${css_file}")
+    execute_process(
+      COMMAND "${FID_PYTHON3_EXECUTABLE}" -c
+        "import hashlib, struct, sys; css = open(sys.argv[1], 'rb').read(); assert len(css) >= 1028; mrsigner = hashlib.sha256(css[128:512]).hexdigest(); body = css[900:1028]; flags = struct.unpack_from('<Q', body, 28)[0]; prod_id, svn = struct.unpack_from('<HH', body, 124); print(mrsigner, prod_id, svn, 'true' if (flags & 2) else 'false')"
+        "${css_file}"
+      OUTPUT_VARIABLE css_meta
+      ERROR_VARIABLE css_err
+      RESULT_VARIABLE css_rc
+      OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(css_rc EQUAL 0)
+      string(REPLACE " " ";" css_parts "${css_meta}")
+      list(LENGTH css_parts css_part_count)
+      if(css_part_count EQUAL 4)
+        list(GET css_parts 0 mrsigner)
+        list(GET css_parts 1 isv_prod_id)
+        list(GET css_parts 2 isv_svn)
+        list(GET css_parts 3 enclave_debug)
+      endif()
+    endif()
+  endif()
   file(REMOVE "${dump_file}" "${css_file}")
 
   _fid_json_escape("${ENCLAVE_NAME}" enclave_name_json)
+  set(extra_meta "")
+  if(NOT "${mrsigner}" STREQUAL "")
+    string(CONCAT extra_meta
+      ",\n"
+      "  \"mrsigner\": \"${mrsigner}\",\n"
+      "  \"isv_prod_id\": ${isv_prod_id},\n"
+      "  \"isv_svn\": ${isv_svn},\n"
+      "  \"debug\": ${enclave_debug}")
+  endif()
   file(WRITE "${registry_temp}"
     "{\n"
     "  \"schema_version\": 1,\n"
@@ -117,10 +171,29 @@ elseif(FID_REGISTRY_KIND STREQUAL "ENCLAVE")
     "  \"edl_fingerprint\": \"${fingerprint_json}\",\n"
     "  \"enclave_name\": \"${enclave_name_json}\",\n"
     "  \"signed_file_sha256\": \"${enclave_sha256}\",\n"
-    "  \"mrenclave\": \"${mrenclave}\"\n"
+    "  \"mrenclave\": \"${mrenclave}\"${extra_meta}\n"
     "}\n")
   file(RENAME "${registry_temp}" "${FID_REGISTRY_OUTPUT}")
   _fid_set_registry_mode("${FID_REGISTRY_OUTPUT}" 0644)
+  if(DEFINED FID_REGISTRY_SIGN_KEY AND NOT "${FID_REGISTRY_SIGN_KEY}" STREQUAL "")
+    find_program(FID_OPENSSL_EXECUTABLE NAMES openssl)
+    if(NOT FID_OPENSSL_EXECUTABLE)
+      message(FATAL_ERROR "openssl is required to sign parser registry fragments")
+    endif()
+    set(sig_temp "${FID_REGISTRY_OUTPUT}.sig.tmp")
+    execute_process(
+      COMMAND "${FID_OPENSSL_EXECUTABLE}" dgst -sha256
+        -sign "${FID_REGISTRY_SIGN_KEY}"
+        -out "${sig_temp}" "${FID_REGISTRY_OUTPUT}"
+      RESULT_VARIABLE sign_result
+      ERROR_VARIABLE sign_error)
+    if(NOT sign_result EQUAL 0)
+      file(REMOVE "${sig_temp}")
+      message(FATAL_ERROR "Failed to sign ${FID_REGISTRY_OUTPUT}: ${sign_error}")
+    endif()
+    file(RENAME "${sig_temp}" "${FID_REGISTRY_OUTPUT}.sig")
+    _fid_set_registry_mode("${FID_REGISTRY_OUTPUT}.sig" 0644)
+  endif()
 else()
   message(FATAL_ERROR
     "GenerateFidParserRegistry: unsupported kind ${FID_REGISTRY_KIND}")

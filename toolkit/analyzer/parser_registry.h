@@ -10,8 +10,8 @@ namespace fid {
 
 struct parser_module_record {
   std::string module_id;
-  uint32_t abi_major;
-  uint32_t abi_minor;
+  uint32_t abi_major = 0;
+  uint32_t abi_minor = 0;
   std::string edl_fingerprint;
   std::string library_path;
   std::string library_sha256;
@@ -23,6 +23,12 @@ struct parser_enclave_record {
   std::string edl_fingerprint;
   std::string enclave_sha256;
   std::string mrenclave;
+  std::string mrsigner;
+  uint16_t isv_prod_id = 0;
+  uint16_t isv_svn = 0;
+  bool has_mrsigner = false;
+  bool has_prod_id = false;
+  bool has_isv_svn = false;
   std::string fragment_path;
 };
 
@@ -34,6 +40,7 @@ struct parser_registry_selection {
 
 class parser_registry {
 public:
+  void set_trusted_pubkey_file(const std::string &pubkey_path);
   void load(const std::vector<std::string> &directories);
 
   parser_registry_selection select(const std::string &module_id,
@@ -50,7 +57,10 @@ public:
 
 private:
   void load_fragment(const std::string &path);
+  void verify_fragment_signature(const std::string &fragment_path,
+                                 const std::string &contents) const;
 
+  std::string m_trusted_pubkey_path;
   std::map<std::string, parser_module_record> m_modules;
   std::map<std::string, parser_enclave_record> m_enclaves_by_sha256;
 };

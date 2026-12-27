@@ -159,6 +159,7 @@ function(fid_register_published_enclave enclave_name module_id edl_fingerprint)
       "-DENCLAVE_FILE=${enclave_file}"
       "-DENCLAVE_NAME=${enclave_name}.signed.so"
       "-DSGX_SIGNER=${SGX_SIGNER}"
+      "-DFID_REGISTRY_SIGN_KEY=${FID_REGISTRY_SIGN_KEY}"
       -P "${FID_REGISTRY_GENERATOR}"
     RESULT_VARIABLE generator_result)
   if(NOT generator_result EQUAL 0)
