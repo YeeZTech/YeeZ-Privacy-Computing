@@ -16,10 +16,11 @@ protected:
   void set_data_hash() {
     stbox::bytes joint_bytes;
     std::vector<stbox::bytes> rs;
-    for (uint32_t i = 0; i < data_source_var<DataSession>::m_datasource.size();
-         ++i) {
-      auto t = data_source_var<DataSession>::m_datasource[i]->data_hash();
-      rs.push_back(t);
+    for (const auto &ds : data_source_var<DataSession>::m_datasource) {
+      if (ds == nullptr) {
+        throw std::runtime_error("null data source in set_data_hash");
+      }
+      rs.push_back(ds->data_hash());
     }
 
     std::sort(
@@ -37,12 +38,14 @@ protected:
     LOG(INFO) << "final data hash: " << data_hash_var::m_data_hash;
 #endif
   }
+  void reset_data_hash() { data_hash_var::m_data_hash = stbox::bytes(); }
 };
 
 template <typename Crypto>
 class data_hash_interface<Crypto, noinput_data_stream, false> {
 protected:
   void set_data_hash() {}
+  void reset_data_hash() {}
 };
 
 template <typename Crypto, typename DataSession>
@@ -53,8 +56,12 @@ class data_hash_interface<Crypto, DataSession, false>
 
 protected:
   void set_data_hash() {
+    if (data_source_var_t::m_datasource == nullptr) {
+      throw std::runtime_error("null data source in set_data_hash");
+    }
     data_hash_var::m_data_hash = data_source_var_t::m_datasource->data_hash();
   }
+  void reset_data_hash() { data_hash_var::m_data_hash = stbox::bytes(); }
 };
 
 } // namespace internal

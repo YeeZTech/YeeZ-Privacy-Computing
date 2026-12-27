@@ -21,7 +21,11 @@ public:
     parser_var_t::m_engine.reset(new ::hpda::engine());
     parser_var_t::m_parser.reset(new ParserT());
     return stbox::stx_status::success;
-  };
+  }
+  void reset_parser() {
+    parser_var_t::m_parser.reset();
+    parser_var_t::m_engine.reset();
+  }
 };
 
 template <typename DataSession, typename ParserT>
@@ -41,7 +45,11 @@ public:
     parser_var_t::m_parser.reset(
         new ParserT(data_source_var_t::m_datasource.get()));
     return stbox::stx_status::success;
-  };
+  }
+  void reset_parser() {
+    parser_var_t::m_parser.reset();
+    parser_var_t::m_engine.reset();
+  }
 };
 
 template <typename DataSession, typename ParserT>
@@ -57,13 +65,20 @@ public:
       return stbox::stx_status::data_source_not_set;
     }
     parser_var_t::m_engine.reset(new ::hpda::engine());
-    for (auto ds : data_source_var_t::m_datasource) {
+    for (const auto &ds : data_source_var_t::m_datasource) {
+      if (ds == nullptr) {
+        return stbox::stx_status::data_source_not_set;
+      }
       ds->set_engine(parser_var_t::m_engine.get());
     }
 
     parser_var_t::m_parser.reset(new ParserT(data_source_var_t::m_datasource));
     return stbox::stx_status::success;
-  };
+  }
+  void reset_parser() {
+    parser_var_t::m_parser.reset();
+    parser_var_t::m_engine.reset();
+  }
 };
 } // namespace internal
 

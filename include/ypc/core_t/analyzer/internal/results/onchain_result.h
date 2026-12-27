@@ -74,9 +74,19 @@ public:
     if (size != lm.get_length()) {
       return stbox::stx_status::out_buffer_length_error;
     }
+    if (size > 0 && result == nullptr) {
+      return stbox::stx_status::invalid_parameter;
+    }
     ff::net::marshaler ld((char *)result, size, ff::net::marshaler::serializer);
     pkg.arch(ld);
     return stbox::stx_status::success;
+  }
+
+  void reset_result() {
+    result_var::reset_result_var();
+    m_encrypted_result_str = stbox::bytes();
+    m_cost_signature_str = stbox::bytes();
+    m_result_signature_str = stbox::bytes();
   }
 
 protected:

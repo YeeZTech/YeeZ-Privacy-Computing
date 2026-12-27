@@ -15,7 +15,10 @@ typedef nt<stbox::bytes> ntt;
 
 template <typename Crypto, typename ModelT,
           bool has_model = !std::is_same<ModelT, void>::value>
-class model_interface {};
+class model_interface {
+public:
+  void reset_model() {}
+};
 
 template <typename Crypto, typename ModelT>
 class model_interface<Crypto, ModelT, true>
@@ -31,8 +34,11 @@ class model_interface<Crypto, ModelT, true>
 
 public:
   uint32_t init_model(const uint8_t *model, uint32_t len) {
+    if (len > 0 && model == nullptr) {
+      return stbox::stx_status::invalid_parameter;
+    }
     auto ret = internal::keymgr_session::init_keymgr_session();
-    if (ret) {
+    if (ret != 0) {
       LOG(ERROR) << "init_keymgr_session failed: " << stbox::status_string(ret);
       return ret;
     }
@@ -40,40 +46,46 @@ public:
         make_package<cast_obj_to_package<ntt::model_t>::type>::from_bytes(model,
                                                                           len);
 
-    stbox::bytes private_key, dian_pkey;
+    stbox::bytes private_key;
+    stbox::bytes dian_pkey;
     ret = keymgr_interface_t::request_private_key_for_public_key(
         mod.get<ntt::pkey>(), private_key, dian_pkey);
-    if (ret) {
+    if (ret != 0) {
       LOG(ERROR) << "request_private_key failed: " << stbox::status_string(ret);
       return ret;
     }
 
-
     auto model_data = mod.get<ntt::model_data>();
-    stbox::bytes decrypted_model(
-        ecc::get_decrypt_message_size_with_prefix(model_data.size()));
-
+    stbox::bytes decrypted_model;
     ret = ecc::decrypt_message_with_prefix(
-        private_key.data(), private_key.size(), model_data.data(),
-        model_data.size(), decrypted_model.data(), decrypted_model.size(),
+        private_key, model_data, decrypted_model,
         ypc::utc::crypto_prefix_arbitrary);
-    if (ret) {
+    if (ret != 0) {
       LOG(ERROR) << "decrypt_message_with_prefix failed: "
                  << stbox::status_string(ret);
       return ret;
     }
 
-    model_var_t::m_model =
+    ModelT parsed_model =
         make_package<typename cast_obj_to_package<ModelT>::type>::from_bytes(
             decrypted_model);
-    model_var_t::m_model_pkey = mod.get<ntt::pkey>();
-    ret = ecc::hash_256(decrypted_model, model_var_t::m_model_hash);
-    if (ret) {
+    stbox::bytes model_hash;
+    ret = ecc::hash_256(decrypted_model, model_hash);
+    if (ret != 0) {
       LOG(ERROR) << "hash_256 failed: " << stbox::status_string(ret);
       return ret;
     }
 
+    model_var_t::m_model = std::move(parsed_model);
+    model_var_t::m_model_pkey = mod.get<ntt::pkey>();
+    model_var_t::m_model_hash = std::move(model_hash);
     return stbox::stx_status::success;
+  }
+
+  void reset_model() {
+    model_var_t::m_model = ModelT();
+    model_var_t::m_model_pkey = stbox::bytes();
+    model_var_t::m_model_hash = stbox::bytes();
   }
 };
 } // namespace internal

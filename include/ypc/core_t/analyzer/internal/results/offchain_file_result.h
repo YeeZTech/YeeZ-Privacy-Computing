@@ -43,6 +43,10 @@ public:
 
     stbox::bytes pkey_a;
     status = crypto::generate_pkey_from_skey(m_private_key, pkey_a);
+    if (status != stbox::stx_status::success) {
+      LOG(ERROR) << "error for generate_pkey_from_skey: " << status;
+      return status;
+    }
     status = crypto::encrypt_message_with_prefix(
         pkey_a, skey, utc::crypto_prefix_arbitrary, m_encrypted_tmp_skey);
     if (status != stbox::stx_status::success) {
@@ -88,9 +92,22 @@ public:
     if (size != lm.get_length()) {
       return stbox::stx_status::out_buffer_length_error;
     }
+    if (size > 0 && result == nullptr) {
+      return stbox::stx_status::invalid_parameter;
+    }
     ff::net::marshaler ld((char *)result, size, ff::net::marshaler::serializer);
     pkg.arch(ld);
     return stbox::stx_status::success;
+  }
+
+  void reset_result() {
+    result_var::reset_result_var();
+    m_encrypted_tmp_skey = stbox::bytes();
+    m_tmp_pkey = stbox::bytes();
+    m_encrypted_result_str = stbox::bytes();
+    m_encrypted_result_hash = stbox::bytes();
+    m_cost_signature_str = stbox::bytes();
+    m_result_signature_str = stbox::bytes();
   }
 
   uint32_t get_analyze_result_size() {

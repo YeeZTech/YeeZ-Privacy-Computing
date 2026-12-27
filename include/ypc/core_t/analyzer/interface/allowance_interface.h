@@ -59,9 +59,13 @@ struct check_data_allowance<sealed_data_stream>
       }
     }
 
-    LOG(ERROR) << "data source "
-               << data_source_var_t::m_datasource->expect_data_hash()
-               << " have no allowance";
+    if (data_source_var_t::m_datasource != nullptr) {
+      LOG(ERROR) << "data source "
+                 << data_source_var_t::m_datasource->expect_data_hash()
+                 << " have no allowance";
+    } else {
+      LOG(ERROR) << "data source not set and have no allowance";
+    }
     return stbox::stx_status::data_allowance_miss;
   }
 };
@@ -112,9 +116,6 @@ public:
     auto param_data = param.get<ntt::param_data>();
     stbox::bytes param_hash;
     auto ret = Crypto::hash_256(param_data, param_hash);
-#ifdef DEBUG
-    LOG(INFO) << "param: " << param_data << ", param_hash: " << param_hash;
-#endif
     if (ret) {
       LOG(ERROR) << "hash_256 failed: " << stbox::status_string(ret);
       return ret;
@@ -151,17 +152,11 @@ public:
         stbox::bytes to_check_data =
             param_hash + enclave_hash_var::m_enclave_hash + dian_pkey +
             allowance_i.get<ntt::data_hash>();
-#ifdef DEBUG
-        LOG(INFO) << "to check allowance data " << to_check_data
-                  << ", allow: " << allow;
-#endif
 
         ret = allowance<Crypto>::check(private_key, to_check_data, allow);
-        if (ret) {
-          LOG(INFO) << "to check data: " << to_check_data;
-          LOG(WARNING) << "check_allowance" << allow
-                       << " failed: " << stbox::status_string(ret)
-                       << ", ignore it";
+        if (ret != 0) {
+          LOG(WARNING) << "check_allowance failed: "
+                       << stbox::status_string(ret) << ", ignore it";
         } else {
 #ifdef DEBUG
           LOG(INFO) << "check allowance succ for data "

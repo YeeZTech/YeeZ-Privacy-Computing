@@ -88,8 +88,16 @@ public:
 
     stbox::bytes data_hash;
     ret = ecc::hash_256(stbox::bytes("Fidelius"), data_hash);
+    if (ret != stbox::stx_status::success) {
+      LOG(ERROR) << "error for hash_256: " << stbox::status_string(ret);
+      return ret;
+    }
     auto data_hash2 = data_hash + result_var::m_result;
     ret = ecc::hash_256(data_hash2, data_hash);
+    if (ret != stbox::stx_status::success) {
+      LOG(ERROR) << "error for hash_256: " << stbox::status_string(ret);
+      return ret;
+    }
 
     ///
     ntt::forward_result_t result;
@@ -112,8 +120,26 @@ public:
 
   uint32_t get_analyze_result_size() { return m_result_bytes.size(); }
   uint32_t get_analyze_result(uint8_t *result, uint32_t size) {
-    memcpy(result, m_result_bytes.data(), m_result_bytes.size());
+    if (size != m_result_bytes.size()) {
+      return stbox::stx_status::out_buffer_length_error;
+    }
+    if (size > 0 && result == nullptr) {
+      return stbox::stx_status::invalid_parameter;
+    }
+    if (size > 0) {
+      memcpy(result, m_result_bytes.data(), size);
+    }
     return stbox::stx_status::success;
+  }
+
+  void reset_result() {
+    result_var::reset_result_var();
+    m_encrypted_result_str = stbox::bytes();
+    m_cost_signature_str = stbox::bytes();
+    m_result_signature_str = stbox::bytes();
+    m_target_enclave_hash = stbox::bytes();
+    m_target_dian_pkey = stbox::bytes();
+    m_result_bytes = stbox::bytes();
   }
 
 protected:

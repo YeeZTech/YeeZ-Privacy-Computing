@@ -35,10 +35,18 @@ public:
       return status;
     }
 
-    crypto::hash_256(m_encrypted_result_str, m_encrypted_result_hash);
+    status = crypto::hash_256(m_encrypted_result_str, m_encrypted_result_hash);
+    if (status != stbox::stx_status::success) {
+      LOG(ERROR) << "error for hash_256: " << status;
+      return status;
+    }
 
     stbox::bytes pkey_a;
     status = crypto::generate_pkey_from_skey(m_private_key, pkey_a);
+    if (status != stbox::stx_status::success) {
+      LOG(ERROR) << "error for generate_pkey_from_skey: " << status;
+      return status;
+    }
     m_encrypted_tmp_skey = internal_key_t::export_internal_key(pkey_a);
 
     stbox::bytes cost_gas_str(sizeof(m_cost_gas));
@@ -80,9 +88,22 @@ public:
     if (size != lm.get_length()) {
       return stbox::stx_status::out_buffer_length_error;
     }
+    if (size > 0 && result == nullptr) {
+      return stbox::stx_status::invalid_parameter;
+    }
     ff::net::marshaler ld((char *)result, size, ff::net::marshaler::serializer);
     pkg.arch(ld);
     return stbox::stx_status::success;
+  }
+
+  void reset_result() {
+    result_var::reset_result_var();
+    m_encrypted_tmp_skey = stbox::bytes();
+    m_tmp_pkey = stbox::bytes();
+    m_encrypted_result_str = stbox::bytes();
+    m_encrypted_result_hash = stbox::bytes();
+    m_cost_signature_str = stbox::bytes();
+    m_result_signature_str = stbox::bytes();
   }
 
   uint32_t get_analyze_result_size() {

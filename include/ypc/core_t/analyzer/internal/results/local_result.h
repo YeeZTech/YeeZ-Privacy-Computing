@@ -17,9 +17,15 @@ public:
     if (size != result_var::m_result.size()) {
       return stbox::stx_status::out_buffer_length_error;
     }
-    memcpy(result, result_var::m_result.data(), size);
+    if (size > 0 && result == nullptr) {
+      return stbox::stx_status::invalid_parameter;
+    }
+    if (size > 0) {
+      memcpy(result, result_var::m_result.data(), size);
+    }
     return stbox::stx_status::success;
   }
+  inline void reset_result() { result_var::reset_result_var(); }
 };
 template <> struct is_param_encrypted<local_result> {
   static constexpr bool value = false;

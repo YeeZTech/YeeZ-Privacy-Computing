@@ -63,26 +63,25 @@ protected:
     LOG(INFO) << "done unmarshal param, start request private key";
 #endif
 
-    request_key_var_t::m_pkey4v = param.get<ntt::pkey>();
+    stbox::bytes pkey4v = param.get<ntt::pkey>();
+    stbox::bytes private_key;
     stbox::bytes dian_pkey;
     auto ret = keymgr_interface_t::request_private_key_for_public_key(
-        request_key_var_t::m_pkey4v, request_key_var_t::m_private_key,
-        dian_pkey);
-    if (ret) {
+        pkey4v, private_key, dian_pkey);
+    if (ret != 0) {
       LOG(ERROR) << "request_private_key failed: " << stbox::status_string(ret);
       return ret;
     }
 #ifdef DEBUG
     LOG(INFO) << "start decrypt param";
 #endif
-    stbox::bytes decrypted_param(
-        ecc::get_decrypt_message_size_with_prefix(len));
+    stbox::bytes decrypted_param;
     auto param_data = param.get<ntt::param_data>();
 
-    ret = ecc::decrypt_message_with_prefix(request_key_var_t::m_private_key,
-                                           param_data, decrypted_param,
+    ret = ecc::decrypt_message_with_prefix(private_key, param_data,
+                                           decrypted_param,
                                            ypc::utc::crypto_prefix_arbitrary);
-    if (ret) {
+    if (ret != 0) {
       LOG(ERROR) << "decrypt_message_with_prefix failed: "
                  << stbox::status_string(ret);
       return ret;
@@ -91,32 +90,39 @@ protected:
     LOG(INFO) << "start check allowance";
 #endif
     param.set<ntt::param_data>(decrypted_param);
-    auto tmp_allowance = param.get<ntt::allowances>();
     ret = allowance_checker_t::check_allowance(param);
-    if (ret) {
+    if (ret != 0) {
       LOG(ERROR) << "check_allowance failed: " << stbox::status_string(ret);
       return ret;
     }
 
     ret = forward_interface_t::set_forward_target_info(param);
-    if (ret) {
+    if (ret != 0) {
       LOG(ERROR) << "set_forward_target_info failed: "
                  << stbox::status_string(ret);
       return ret;
     }
 
-    encrypted_param_var::m_encrypted_param = param_data;
-
 #ifdef DEBUG
     LOG(INFO) << "start do_parse";
 #endif
-    result_var::m_result = do_parse_interface_t::do_parse(
+    stbox::bytes parsed_result = do_parse_interface_t::do_parse(
         decrypted_param.data(), decrypted_param.size());
 #ifdef DEBUG
     LOG(INFO) << "end parse ";
 #endif
+    request_key_var_t::m_pkey4v = std::move(pkey4v);
+    request_key_var_t::m_private_key = std::move(private_key);
+    encrypted_param_var::m_encrypted_param = std::move(param_data);
+    result_var::m_result = std::move(parsed_result);
     result_var::m_cost_gas = 0;
     return stbox::stx_status::success;
+  }
+
+  void reset_algo_state() {
+    request_key_var_t::m_pkey4v = stbox::bytes();
+    request_key_var_t::m_private_key = stbox::bytes();
+    encrypted_param_var::m_encrypted_param = stbox::bytes();
   }
 };
 
@@ -161,13 +167,17 @@ protected:
     LOG(INFO) << "start do_parse";
 #endif
     auto param_data = param.get<ntt::param_data>();
-    result_var::m_result =
+    stbox::bytes parsed_result =
         do_parse_interface_t::do_parse(param_data.data(), param_data.size());
 #ifdef DEBUG
     LOG(INFO) << "end parse ";
 #endif
+    result_var::m_result = std::move(parsed_result);
+    result_var::m_cost_gas = 0;
     return stbox::stx_status::success;
   }
+
+  void reset_algo_state() {}
 };
 } // namespace internal
 } // namespace ypc
