@@ -29,7 +29,9 @@ public:
       : m_value(std::unique_ptr<byte_t[]>(new byte_t[len])), m_size(len) {}
 
   bytes_base(const bytes_base<ByteType> &v) : bytes_base(v.size()) {
-    memcpy(m_value.get(), v.m_value.get(), v.size());
+    if (v.size() > 0 && v.m_value != nullptr) {
+      memcpy(m_value.get(), v.m_value.get(), v.size());
+    }
     m_size = v.size();
   }
   bytes_base<ByteType> &operator=(const bytes_base<ByteType> &v) {
@@ -96,11 +98,25 @@ public:
   inline bool empty() const { return m_size == 0; }
 
   bool operator<(const bytes_base<ByteType> &v) const {
-    return memcmp(m_value.get(), v.m_value.get(), m_size) < 0;
+    const size_t min_len = m_size < v.m_size ? m_size : v.m_size;
+    if (min_len > 0) {
+      const int cmp = memcmp(m_value.get(), v.m_value.get(), min_len);
+      if (cmp != 0) {
+        return cmp < 0;
+      }
+    }
+    return m_size < v.m_size;
   }
 
   bool operator>(const bytes_base<ByteType> &v) const {
-    return memcmp(m_value.get(), v.m_value.get(), m_size) > 0;
+    const size_t min_len = m_size < v.m_size ? m_size : v.m_size;
+    if (min_len > 0) {
+      const int cmp = memcmp(m_value.get(), v.m_value.get(), min_len);
+      if (cmp != 0) {
+        return cmp > 0;
+      }
+    }
+    return m_size > v.m_size;
   }
 
 protected:
@@ -226,11 +242,13 @@ public:
     if (&v == this) {
       return *this;
     }
-    if (v.data()) {
+    if (v.data() != nullptr && v.size() > 0) {
       internal::bytes_base<ByteType>::m_value =
           std::unique_ptr<ByteType[]>(new ByteType[v.size()]);
       memcpy(internal::bytes_base<ByteType>::m_value.get(), v.m_value.get(),
              v.size());
+    } else {
+      internal::bytes_base<ByteType>::m_value.reset();
     }
     internal::bytes_base<ByteType>::m_size = v.size();
     return *this;
@@ -244,6 +262,9 @@ public:
   bool operator==(const bytes<ByteType, Format> &v) const {
     if (v.size() != internal::bytes_base<ByteType>::size()) {
       return false;
+    }
+    if (internal::bytes_base<ByteType>::size() == 0) {
+      return true;
     }
     return memcmp(v.data(), internal::bytes_base<ByteType>::data(),
                   internal::bytes_base<ByteType>::size()) == 0;

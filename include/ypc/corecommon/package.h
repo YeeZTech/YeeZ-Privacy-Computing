@@ -1,6 +1,7 @@
 #pragma once
 #include <ff/net/common/archive.h>
 #include <ff/net/middleware/ntpackage.h>
+#include <stdexcept>
 
 namespace ypc {
 
@@ -25,8 +26,9 @@ template <typename BytesType> struct make_bytes {
                           PackageType &pkg) {
     ff::net::marshaler lm(ff::net::marshaler::length_retriver);
     pkg.arch(lm);
-
-    BytesType ret(lm.get_length());
+    if (data == nullptr || data_size < lm.get_length()) {
+      throw std::runtime_error("output buffer too small for package");
+    }
     ff::net::marshaler ld((char *)data, data_size,
                           ff::net::marshaler::serializer);
     pkg.arch(ld);
@@ -56,6 +58,9 @@ template <typename PackageType> struct make_package {
   }
   template <typename ByteType>
   static PackageType from_bytes(const ByteType *data, uint32_t data_size) {
+    if (data_size > 0 && data == nullptr) {
+      throw std::runtime_error("null package input buffer");
+    }
     PackageType ret;
     ::ff::net::marshaler ar((char *)data, data_size,
                             ::ff::net::marshaler::deserializer);
