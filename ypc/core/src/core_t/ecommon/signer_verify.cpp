@@ -8,16 +8,31 @@
 namespace ypc {
 bool is_certified_signer(
     sgx_dh_session_enclave_identity_t *peer_enclave_identity,
-    std::shared_ptr<nt<stbox::bytes>::access_list_package_t> policy) {
+    std::shared_ptr<nt<stbox::bytes>::access_list_package_t> policy,
+    int32_t expected_prod_id, uint16_t min_isv_svn) {
 
   if (peer_enclave_identity == nullptr) {
     LOG(ERROR) << "peer_enclave_identity is null";
     return false;
   }
 
-  if (/*peer_enclave_identity->isv_prod_id != RESPONDER_PRODID || */
-      0 == (peer_enclave_identity->attributes.flags & SGX_FLAGS_INITTED)) {
+  if (0 == (peer_enclave_identity->attributes.flags & SGX_FLAGS_INITTED)) {
     LOG(ERROR) << "SGX_FLAGS_INITTED error";
+    return false;
+  }
+
+  if (expected_prod_id >= 0 &&
+      peer_enclave_identity->isv_prod_id !=
+          static_cast<uint16_t>(expected_prod_id)) {
+    LOG(ERROR) << "peer enclave isv_prod_id mismatch: got "
+               << peer_enclave_identity->isv_prod_id << ", expected "
+               << expected_prod_id;
+    return false;
+  }
+
+  if (peer_enclave_identity->isv_svn < min_isv_svn) {
+    LOG(ERROR) << "peer enclave isv_svn rollback rejected: got "
+               << peer_enclave_identity->isv_svn << ", min " << min_isv_svn;
     return false;
   }
 

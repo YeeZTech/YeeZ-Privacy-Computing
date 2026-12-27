@@ -6,9 +6,9 @@ add_ypc_applet(iris_parser
   )
 
 if(SGX_MODE STREQUAL "Debug")
-  enclave_sign(iris_parser KEY enclave_private.pem
+  enclave_sign(iris_parser ROLE APPLET
     CONFIG enclave.config.debug.xml)
 else()
-  enclave_sign(iris_parser KEY enclave_private.pem
+  enclave_sign(iris_parser ROLE APPLET
     CONFIG enclave.config.xml)
 endif()

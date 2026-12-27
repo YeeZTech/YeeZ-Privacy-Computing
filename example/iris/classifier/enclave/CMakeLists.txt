@@ -5,10 +5,10 @@ add_ypc_applet(iris_classifier
   SRCS ${T_SRCS})
 
 if(SGX_MODE STREQUAL "Debug")
-  enclave_sign(iris_classifier KEY enclave_private.pem
+  enclave_sign(iris_classifier ROLE APPLET
     CONFIG enclave.config.debug.xml)
 else()
-  enclave_sign(iris_classifier KEY enclave_private.pem
+  enclave_sign(iris_classifier ROLE APPLET
     CONFIG enclave.config.xml)
 endif()
 

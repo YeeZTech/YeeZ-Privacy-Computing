@@ -5,9 +5,9 @@ add_ypc_applet(person_first_match
   SRCS ${T_SRCS})
 
 if(SGX_MODE STREQUAL "Debug")
-  enclave_sign(person_first_match KEY enclave_private.pem
+  enclave_sign(person_first_match ROLE APPLET
     CONFIG enclave.config.debug.xml)
 else()
-  enclave_sign(person_first_match KEY enclave_private.pem
+  enclave_sign(person_first_match ROLE APPLET
     CONFIG enclave.config.xml)
 endif()

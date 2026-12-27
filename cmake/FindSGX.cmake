@@ -93,13 +93,204 @@ if(SGX_FOUND)
         message(FATAL_ERROR "SGX_MODE ${SGX_MODE} is not Debug, PreRelease or Release.")
     endif()
 
+    # C-10: Configurable SGX LVI (CVE-2020-0551) mitigation and linker hardening
+    set(YPC_SGX_LVI_MITIGATION "AUTO" CACHE STRING
+        "Intel SGX LVI (CVE-2020-0551) mitigation mode: AUTO; LOAD; CF; OFF")
+    set(YPC_LVI_BINUTILS_DIR "/usr/local/bin" CACHE PATH
+        "Directory containing LVI-mitigated GNU binutils (as/ld)")
+
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/lib32")
+    else()
+        set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/lib64")
+    endif()
+    set(SGX_MITIGATION_CFLAGS "")
+    set(SGX_MITIGATION_LDFLAGS "")
+
+    string(TOUPPER "${YPC_SGX_LVI_MITIGATION}" _ypc_lvi_mode)
+    if(NOT _ypc_lvi_mode STREQUAL "OFF")
+        unset(_ypc_lvi_as)
+        if(EXISTS "${YPC_LVI_BINUTILS_DIR}/as")
+            set(_ypc_lvi_as "${YPC_LVI_BINUTILS_DIR}/as")
+        else()
+            find_program(_ypc_lvi_as_found NAMES as)
+            set(_ypc_lvi_as "${_ypc_lvi_as_found}")
+        endif()
+        set(_ypc_as_has_lvi FALSE)
+        if(_ypc_lvi_as)
+            execute_process(
+                COMMAND "${_ypc_lvi_as}" --help
+                OUTPUT_VARIABLE _ypc_as_help
+                ERROR_VARIABLE _ypc_as_help_err
+                RESULT_VARIABLE _ypc_as_rc)
+            if(_ypc_as_rc EQUAL 0 AND _ypc_as_help MATCHES "mlfence-after-load")
+                set(_ypc_as_has_lvi TRUE)
+            endif()
+        endif()
+
+        set(_ypc_lvi_target_mode "")
+        if(_ypc_lvi_mode STREQUAL "AUTO")
+            if(_ypc_as_has_lvi AND EXISTS "${SGX_PATH}/lib64/cve_2020_0551_load")
+                set(_ypc_lvi_target_mode "LOAD")
+            else()
+                message(WARNING
+                    "SGX LVI mitigation (CVE-2020-0551) inactive: assembler '${_ypc_lvi_as}' "
+                    "does not support -mlfence-after-load=yes. Install Intel SGX mitigation "
+                    "binutils into ${YPC_LVI_BINUTILS_DIR} (or pass -DYPC_LVI_BINUTILS_DIR=...) "
+                    "and rebuild to enable full LVI hardening.")
+            endif()
+        elseif(_ypc_lvi_mode STREQUAL "LOAD" OR _ypc_lvi_mode STREQUAL "CF")
+            string(TOLOWER "${_ypc_lvi_mode}" _ypc_lvi_lower)
+            if(NOT _ypc_as_has_lvi)
+                message(FATAL_ERROR
+                    "YPC_SGX_LVI_MITIGATION=${_ypc_lvi_mode} requested, but assembler "
+                    "'${_ypc_lvi_as}' lacks -mlfence-after-load support. Install Intel SGX "
+                    "LVI mitigation binutils into ${YPC_LVI_BINUTILS_DIR}.")
+            endif()
+            if(NOT EXISTS "${SGX_PATH}/lib64/cve_2020_0551_${_ypc_lvi_lower}")
+                message(FATAL_ERROR
+                    "YPC_SGX_LVI_MITIGATION=${_ypc_lvi_mode} requested, but "
+                    "${SGX_PATH}/lib64/cve_2020_0551_${_ypc_lvi_lower} does not exist.")
+            endif()
+            set(_ypc_lvi_target_mode "${_ypc_lvi_mode}")
+        else()
+            message(FATAL_ERROR
+                "Invalid YPC_SGX_LVI_MITIGATION='${YPC_SGX_LVI_MITIGATION}' (expected AUTO, LOAD, CF, or OFF)")
+        endif()
+
+        if(_ypc_lvi_target_mode STREQUAL "LOAD")
+            get_filename_component(_ypc_as_dir "${_ypc_lvi_as}" DIRECTORY)
+            set(SGX_MITIGATION_CFLAGS
+                "-B${_ypc_as_dir} -fcf-protection=none -mindirect-branch-register -mfunction-return=thunk-extern -fno-plt -Wa,-mlfence-after-load=yes -Wa,-mlfence-before-indirect-branch=memory -Wa,-mlfence-before-ret=shl")
+            set(SGX_MITIGATION_LDFLAGS "-B${_ypc_as_dir}")
+            set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/lib64/cve_2020_0551_load")
+            message(STATUS "Enabled Intel SGX LVI mitigation: LOAD (${SGX_TRUSTED_LIBRARY_PATH})")
+        elseif(_ypc_lvi_target_mode STREQUAL "CF")
+            get_filename_component(_ypc_as_dir "${_ypc_lvi_as}" DIRECTORY)
+            set(SGX_MITIGATION_CFLAGS
+                "-B${_ypc_as_dir} -fcf-protection=none -mindirect-branch-register -mfunction-return=thunk-extern -fno-plt -Wa,-mlfence-before-indirect-branch=all -Wa,-mlfence-before-ret=shl")
+            set(SGX_MITIGATION_LDFLAGS "-B${_ypc_as_dir}")
+            set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/lib64/cve_2020_0551_cf")
+            message(STATUS "Enabled Intel SGX LVI mitigation: CF (${SGX_TRUSTED_LIBRARY_PATH})")
+        endif()
+    endif()
+
+    set(SGX_ENCLAVE_SECURITY_LINK_FLAGS
+        "${SGX_MITIGATION_LDFLAGS} -Wl,-z,relro,-z,now,-z,noexecstack -Wl,--gc-sections")
+
     set(ENCLAVE_INC_FLAGS "-I${SGX_INCLUDE_DIR} -I${SGX_TLIBC_INCLUDE_DIR} -I${SGX_LIBCXX_INCLUDE_DIR}")
-    set(ENCLAVE_C_FLAGS "${SGX_COMMON_CFLAGS} -DYPC_SGX -nostdinc -fvisibility=hidden -fpie -fstack-protector-strong ${ENCLAVE_INC_FLAGS}")
+    set(ENCLAVE_C_FLAGS "${SGX_COMMON_CFLAGS} -DYPC_SGX -nostdinc -fvisibility=hidden -fpie -ffunction-sections -fdata-sections -fstack-protector-strong ${SGX_MITIGATION_CFLAGS} ${ENCLAVE_INC_FLAGS}")
     set(ENCLAVE_CXX_FLAGS "${ENCLAVE_C_FLAGS} -nostdinc++ -std=c++11")
 
     set(APP_INC_FLAGS "-I${SGX_PATH}/include")
-    set(APP_C_FLAGS "${SGX_COMMON_CFLAGS} -fPIC -Wno-attributes ${APP_INC_FLAGS}")
+    set(_ypc_app_fortify "")
+    if(NOT SGX_MODE STREQUAL "Debug")
+        set(_ypc_app_fortify "-D_FORTIFY_SOURCE=2")
+    endif()
+    set(APP_C_FLAGS "${SGX_COMMON_CFLAGS} -fPIC -fstack-protector-strong ${_ypc_app_fortify} -Wno-attributes ${APP_INC_FLAGS}")
     set(APP_CXX_FLAGS "${APP_C_FLAGS}")
+
+    # C-9: External/ephemeral enclave signing key resolution (separated KEYMGR vs APPLET)
+    set(YPC_KEYMGR_SIGN_KEY "" CACHE FILEPATH
+        "External RSA-3072 PEM private key used to sign keymgr enclaves in PreRelease/Debug (falls back to env YPC_KEYMGR_SIGN_KEY)")
+    set(YPC_APPLET_SIGN_KEY "" CACHE FILEPATH
+        "External RSA-3072 PEM private key used to sign analyzer applet enclaves in PreRelease/Debug (falls back to env YPC_APPLET_SIGN_KEY)")
+    set(YPC_ALLOW_EPHEMERAL_DEV_KEYS "" CACHE STRING
+        "Allow generating ephemeral per-build dev RSA-3072 keys (ON/OFF; empty falls back to env YPC_ALLOW_EPHEMERAL_DEV_KEYS, default OFF)")
+
+    function(_ypc_compute_mrsigner_from_pem pem_file out_hex_var)
+        find_program(_ypc_openssl NAMES openssl)
+        find_program(_ypc_python3 NAMES python3)
+        if(NOT _ypc_openssl OR NOT _ypc_python3)
+            message(FATAL_ERROR "openssl and python3 are required to compute SGX MRSIGNER from ${pem_file}")
+        endif()
+        execute_process(
+            COMMAND "${_ypc_python3}" -c
+                "import hashlib, subprocess, sys; out = subprocess.check_output([sys.argv[1], 'rsa', '-in', sys.argv[2], '-modulus', '-noout'], text=True).strip(); mod = bytes.fromhex(out.split('=', 1)[1]); assert len(mod) == 384, len(mod); print(hashlib.sha256(mod[::-1]).hexdigest())"
+                "${_ypc_openssl}" "${pem_file}"
+            OUTPUT_VARIABLE _mrsigner_hex
+            ERROR_VARIABLE _mrsigner_err
+            RESULT_VARIABLE _mrsigner_rc
+            OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT _mrsigner_rc EQUAL 0)
+            message(FATAL_ERROR "Failed to compute MRSIGNER for '${pem_file}': ${_mrsigner_err}")
+        endif()
+        set(${out_hex_var} "${_mrsigner_hex}" PARENT_SCOPE)
+    endfunction()
+
+    function(_ypc_resolve_signing_key role out_key_var)
+        if(SGX_HW AND SGX_MODE STREQUAL "Release")
+            set(${out_key_var} "" PARENT_SCOPE)
+            return()
+        endif()
+        string(TOUPPER "${role}" _role_upper)
+        if(_role_upper STREQUAL "KEYMGR")
+            set(_explicit_key "${YPC_KEYMGR_SIGN_KEY}")
+            set(_dev_key "${CMAKE_BINARY_DIR}/sgx_dev_keys/keymgr_dev_private.pem")
+            set(_var_name "YPC_KEYMGR_SIGN_KEY")
+        elseif(_role_upper STREQUAL "APPLET")
+            set(_explicit_key "${YPC_APPLET_SIGN_KEY}")
+            set(_dev_key "${CMAKE_BINARY_DIR}/sgx_dev_keys/applet_dev_private.pem")
+            set(_var_name "YPC_APPLET_SIGN_KEY")
+        else()
+            message(FATAL_ERROR "Unsupported enclave signing ROLE '${role}' (expected KEYMGR or APPLET)")
+        endif()
+
+        if("${_explicit_key}" STREQUAL "" AND DEFINED ENV{${_var_name}} AND NOT "$ENV{${_var_name}}" STREQUAL "")
+            set(_explicit_key "$ENV{${_var_name}}")
+        endif()
+
+        if(NOT "${_explicit_key}" STREQUAL "")
+            get_filename_component(_resolved "${_explicit_key}" ABSOLUTE)
+            if(NOT EXISTS "${_resolved}")
+                message(FATAL_ERROR "${_var_name} points to non-existent file: ${_resolved}")
+            endif()
+            set(${out_key_var} "${_resolved}" PARENT_SCOPE)
+            return()
+        endif()
+
+        set(_allow_ephemeral OFF)
+        set(_eph_raw "${YPC_ALLOW_EPHEMERAL_DEV_KEYS}")
+        if("${_eph_raw}" STREQUAL "" AND DEFINED ENV{YPC_ALLOW_EPHEMERAL_DEV_KEYS})
+            set(_eph_raw "$ENV{YPC_ALLOW_EPHEMERAL_DEV_KEYS}")
+        endif()
+        if(NOT "${_eph_raw}" STREQUAL "")
+            string(TOUPPER "${_eph_raw}" _eph_upper)
+            if(_eph_upper MATCHES "^(1|ON|TRUE|YES)$")
+                set(_allow_ephemeral ON)
+            elseif(NOT _eph_upper MATCHES "^(0|OFF|FALSE|NO)$")
+                message(FATAL_ERROR "Invalid YPC_ALLOW_EPHEMERAL_DEV_KEYS='${_eph_raw}' (expected ON or OFF)")
+            endif()
+        endif()
+
+        if(SGX_MODE STREQUAL "Debug" OR _allow_ephemeral)
+            if(NOT EXISTS "${_dev_key}")
+                find_program(_ypc_openssl NAMES openssl)
+                if(NOT _ypc_openssl)
+                    message(FATAL_ERROR "openssl is required to generate ephemeral SGX dev signing key")
+                endif()
+                file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/sgx_dev_keys")
+                execute_process(
+                    COMMAND "${_ypc_openssl}" genrsa -out "${_dev_key}" -3 3072
+                    RESULT_VARIABLE _gen_rc
+                    ERROR_VARIABLE _gen_err)
+                if(NOT _gen_rc EQUAL 0)
+                    message(FATAL_ERROR "Failed to generate ephemeral SGX dev key '${_dev_key}': ${_gen_err}")
+                endif()
+                execute_process(COMMAND chmod 600 "${_dev_key}")
+                message(STATUS "Generated ephemeral SGX ${_role_upper} dev signing key: ${_dev_key}")
+            endif()
+            set(${out_key_var} "${_dev_key}" PARENT_SCOPE)
+            return()
+        endif()
+
+        message(FATAL_ERROR
+            "No signing key configured for SGX ${_role_upper} enclaves in SGX_MODE=${SGX_MODE}. "
+            "Committed repository keys were removed for security (C-9). "
+            "Provide -D${_var_name}=/path/to/private.pem (or env ${_var_name}, separate keys for KEYMGR and APPLET), "
+            "use SGX_MODE=Release for two-step offline signing, or pass "
+            "-DYPC_ALLOW_EPHEMERAL_DEV_KEYS=ON (or env YPC_ALLOW_EPHEMERAL_DEV_KEYS=ON) for local non-production testing.")
+    endfunction()
 
     function(_build_edl_obj edl edl_search_paths use_prefix edl_depends)
         get_filename_component(EDL_NAME ${edl} NAME_WE)
@@ -193,7 +384,9 @@ if(SGX_FOUND)
         endforeach()
 
         target_link_libraries(${target} PRIVATE "${SGX_COMMON_CFLAGS} \
-            -Wl,--no-undefined -nostdlib -nodefaultlibs -nostartfiles -L${SGX_LIBRARY_PATH} \
+            ${SGX_ENCLAVE_SECURITY_LINK_FLAGS} \
+            -Wl,--no-undefined -nostdlib -nodefaultlibs -nostartfiles \
+            -L${SGX_TRUSTED_LIBRARY_PATH} -L${SGX_LIBRARY_PATH} \
             -Wl,--whole-archive -l${SGX_TRTS_LIB} -Wl,--no-whole-archive \
             -Wl,--start-group ${TLIB_LIST} -lsgx_tstdc -lsgx_tcxx -lsgx_tkey_exchange -lsgx_tcrypto -l${SGX_TSVC_LIB} -Wl,--end-group \
             -Wl,-Bstatic -Wl,-Bsymbolic -Wl,--no-undefined \
@@ -242,14 +435,16 @@ if(SGX_FOUND)
     # sign the enclave, according to configurations one-step or two-step signing will be performed.
     # default one-step signing output enclave name is target.signed.so, change it with OUTPUT option.
     function(enclave_sign target)
-        set(oneValueArgs KEY CONFIG OUTPUT)
+        set(oneValueArgs KEY ROLE CONFIG OUTPUT)
         cmake_parse_arguments("SGX" "" "${oneValueArgs}" "" ${ARGN})
         if("${SGX_CONFIG}" STREQUAL "")
             message(FATAL_ERROR "${target}: SGX enclave config is not provided!")
         endif()
         if("${SGX_KEY}" STREQUAL "")
-            if (NOT SGX_HW OR NOT SGX_MODE STREQUAL "Release")
-                message(FATAL_ERROR "Private key used to sign enclave is not provided!")
+            if(NOT "${SGX_ROLE}" STREQUAL "")
+                _ypc_resolve_signing_key("${SGX_ROLE}" KEY_ABSPATH)
+            elseif(NOT SGX_HW OR NOT SGX_MODE STREQUAL "Release")
+                message(FATAL_ERROR "Private key (KEY) or signing ROLE (KEYMGR|APPLET) is not provided!")
             endif()
         else()
             get_filename_component(KEY_ABSPATH ${SGX_KEY} ABSOLUTE)
@@ -286,6 +481,7 @@ if(SGX_FOUND)
                               BYPRODUCTS "${TARGET_OUTPUT_DIR}/${OUTPUT_NAME}"
                               COMMAND ${SGX_ENCLAVE_SIGNER} sign -key ${KEY_ABSPATH} -config ${CONFIG_ABSPATH}
                               -enclave $<TARGET_FILE:${target}> -out "${TARGET_OUTPUT_DIR}/${OUTPUT_NAME}"
+                              COMMAND ${SGX_ENCLAVE_SIGNER} dump -enclave "${TARGET_OUTPUT_DIR}/${OUTPUT_NAME}" -dumpfile /dev/null
                               WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
         endif()
         add_dependencies(${target}-sign ${target})

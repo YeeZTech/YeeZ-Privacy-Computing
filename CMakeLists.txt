@@ -72,6 +72,73 @@ else()
   add_definitions(-DNDEBUG)
 endif()
 
+# C-10: Host binary and shared library linker/compiler hardening
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fstack-protector-strong")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fstack-protector-strong")
+if(NOT SGX_MODE STREQUAL "Debug")
+  set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -D_FORTIFY_SOURCE=2")
+  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -D_FORTIFY_SOURCE=2")
+  set(CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS_RELWITHDEBINFO} -D_FORTIFY_SOURCE=2")
+  set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO} -D_FORTIFY_SOURCE=2")
+endif()
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-z,relro,-z,now,-z,noexecstack")
+set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,relro,-z,now,-z,noexecstack")
+
+# H-8 / H-9: Domain-separated v2 signature protocol with model_hash binding
+option(YPC_SIGNATURE_PROTOCOL_V2
+  "Use domain-separated length-prefixed v2 signatures with model_hash binding"
+  ON)
+if(YPC_SIGNATURE_PROTOCOL_V2)
+  add_definitions(-DYPC_SIGNATURE_PROTOCOL_V2)
+  message(STATUS "Signature protocol: v2 (domain-separated, length-prefixed, model_hash bound)")
+else()
+  message(STATUS "Signature protocol: v1 (legacy compatibility mode)")
+endif()
+
+# C-9: Root-of-trust separation and anti-rollback settings
+set(YPC_EXPECTED_KEYMGR_PROD_ID "0" CACHE STRING
+  "Expected SGX ISV ProdID of keymgr enclave (-1 to disable check)")
+set(YPC_EXPECTED_APPLET_PROD_ID "2" CACHE STRING
+  "Expected SGX ISV ProdID of analyzer applet enclaves (-1 to disable check)")
+set(YPC_MIN_PEER_ISVSVN "" CACHE STRING
+  "Minimum accepted peer enclave ISVSVN (default: 1 in non-Debug, 0 in Debug)")
+set(YPC_TRUSTED_KEYMGR_MRSIGNER "" CACHE STRING
+  "Trusted 64-hex MRSIGNER of keymgr enclave (auto-derived in single-step builds if empty)")
+set(YPC_TRUSTED_APPLET_MRSIGNER "" CACHE STRING
+  "Trusted 64-hex MRSIGNER of analyzer enclaves for default policy (auto-derived in single-step builds if empty)")
+
+if("${YPC_MIN_PEER_ISVSVN}" STREQUAL "")
+  if(SGX_MODE STREQUAL "Debug")
+    set(YPC_EFFECTIVE_MIN_PEER_ISVSVN "0")
+  else()
+    set(YPC_EFFECTIVE_MIN_PEER_ISVSVN "1")
+  endif()
+else()
+  set(YPC_EFFECTIVE_MIN_PEER_ISVSVN "${YPC_MIN_PEER_ISVSVN}")
+endif()
+
+set(YPC_EFFECTIVE_KEYMGR_MRSIGNER "${YPC_TRUSTED_KEYMGR_MRSIGNER}")
+set(YPC_EFFECTIVE_APPLET_MRSIGNER "${YPC_TRUSTED_APPLET_MRSIGNER}")
+if(SGX_FOUND AND NOT (SGX_HW AND SGX_MODE STREQUAL "Release"))
+  _ypc_resolve_signing_key("KEYMGR" _ypc_km_pem)
+  _ypc_resolve_signing_key("APPLET" _ypc_ap_pem)
+  _ypc_compute_mrsigner_from_pem("${_ypc_km_pem}" _ypc_km_mrsigner)
+  _ypc_compute_mrsigner_from_pem("${_ypc_ap_pem}" _ypc_ap_mrsigner)
+  if("${YPC_EFFECTIVE_KEYMGR_MRSIGNER}" STREQUAL "")
+    set(YPC_EFFECTIVE_KEYMGR_MRSIGNER "${_ypc_km_mrsigner}")
+  endif()
+  if("${YPC_EFFECTIVE_APPLET_MRSIGNER}" STREQUAL "")
+    set(YPC_EFFECTIVE_APPLET_MRSIGNER "${_ypc_ap_mrsigner}")
+  endif()
+  if(_ypc_km_mrsigner STREQUAL _ypc_ap_mrsigner)
+    message(WARNING
+      "KEYMGR and APPLET signing keys share the same MRSIGNER (${_ypc_km_mrsigner}). "
+      "Production deployments should use separate signing keys (C-9).")
+  else()
+    message(STATUS "SGX MRSIGNER separation active: keymgr=${_ypc_km_mrsigner}, applet=${_ypc_ap_mrsigner}")
+  endif()
+endif()
+
 set(CPACK_PACKAGE_NAME "ypc")
 set(CPACK_PACKAGE_VENDOR "YeeZTech")
 set(CPACK_PACKAGE_CONTACT "fidelius@yeez.tech")
@@ -168,6 +235,8 @@ install(
   FILES
     "${PROJECT_SOURCE_DIR}/cmake/FindSGX.cmake"
     "${PROJECT_SOURCE_DIR}/cmake/FidEdlFingerprint.cmake"
+    "${PROJECT_SOURCE_DIR}/cmake/default_enclave.lds"
+    "${PROJECT_SOURCE_DIR}/cmake/default_enclave_debug.lds"
     "${PROJECT_SOURCE_DIR}/toolkit/analyzer/cmake/FidParserPlugin.cmake"
     "${PROJECT_SOURCE_DIR}/toolkit/analyzer/cmake/GenerateFidParserRegistry.cmake"
     "${PROJECT_SOURCE_DIR}/toolkit/analyzer/cmake/fid_parser_plugin.map"
@@ -180,6 +249,10 @@ install(
 # them, so it is installed next to the contracts those projects drop here.
 install(
   FILES "${PROJECT_SOURCE_DIR}/cmake/RegisterPublishedParserEnclaves.cmake"
+  DESTINATION share/fidelius/registry-tools
+)
+install(
+  PROGRAMS "${PROJECT_SOURCE_DIR}/tools/sign_parser_registry.sh"
   DESTINATION share/fidelius/registry-tools
 )
 

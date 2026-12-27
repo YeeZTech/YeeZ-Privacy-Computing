@@ -6,12 +6,21 @@
 namespace ypc {
 namespace internal {
 
+#ifndef YPC_EXPECTED_KEYMGR_PROD_ID
+#define YPC_EXPECTED_KEYMGR_PROD_ID 0
+#endif
+#ifndef YPC_MIN_KEYMGR_ISVSVN
+#define YPC_MIN_KEYMGR_ISVSVN YPC_MIN_PEER_ISVSVN
+#endif
+
 stbox::stx_status km_verify_peer_enclave_trust(
     sgx_dh_session_enclave_identity_t *peer_enclave_identity) {
   if (peer_enclave_identity == nullptr) {
     LOG(ERROR) << "verify key manager enclave failed";
     return stbox::stx_status::invalid_parameter_error;
   }
+  constexpr int32_t kExpectedProdId = YPC_EXPECTED_KEYMGR_PROD_ID;
+  constexpr auto kMinIsvSvn = static_cast<uint16_t>(YPC_MIN_KEYMGR_ISVSVN);
 #ifdef YPC_TRUSTED_KEYMGR_MRSIGNER
   using ntt = ypc::nt<stbox::bytes>;
   stbox::hex_bytes hex_signer(YPC_TRUSTED_KEYMGR_MRSIGNER);
@@ -28,13 +37,15 @@ stbox::stx_status km_verify_peer_enclave_trust(
   std::vector<ntt::access_item_t> list;
   list.push_back(item);
   policy->set<ntt::access_list>(list);
-  if (!ypc::is_certified_signer(peer_enclave_identity, policy)) {
-    LOG(ERROR) << "key manager enclave failed trusted MRSIGNER verification";
+  if (!ypc::is_certified_signer(peer_enclave_identity, policy, kExpectedProdId,
+                                kMinIsvSvn)) {
+    LOG(ERROR) << "key manager enclave failed trusted MRSIGNER/ProdID/SVN verification";
     return stbox::stx_status::enclave_trust_error;
   }
 #else
-  if (!ypc::is_certified_signer(peer_enclave_identity, nullptr)) {
-    LOG(ERROR) << "key manager enclave failed signer verification";
+  if (!ypc::is_certified_signer(peer_enclave_identity, nullptr, kExpectedProdId,
+                                kMinIsvSvn)) {
+    LOG(ERROR) << "key manager enclave failed signer/ProdID/SVN verification";
     return stbox::stx_status::enclave_trust_error;
   }
 #endif

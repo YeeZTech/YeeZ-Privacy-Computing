@@ -28,6 +28,14 @@ target_include_directories(analyzer_t PUBLIC
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/ypc/stbox>"
   )
 
+target_compile_definitions(analyzer_t PRIVATE
+  YPC_EXPECTED_KEYMGR_PROD_ID=${YPC_EXPECTED_KEYMGR_PROD_ID}
+  YPC_MIN_PEER_ISVSVN=${YPC_EFFECTIVE_MIN_PEER_ISVSVN})
+if(NOT "${YPC_EFFECTIVE_KEYMGR_MRSIGNER}" STREQUAL "")
+  target_compile_definitions(analyzer_t PRIVATE
+    YPC_TRUSTED_KEYMGR_MRSIGNER="${YPC_EFFECTIVE_KEYMGR_MRSIGNER}")
+endif()
+
 target_link_libraries(analyzer_t PUBLIC stbox_channel_t stbox_crypto_t core_util_t)
 
 install(TARGETS analyzer_t

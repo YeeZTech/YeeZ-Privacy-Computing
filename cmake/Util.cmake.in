@@ -44,7 +44,7 @@ endfunction()
 
 
 function(add_ypc_applet target)
-  set(oneValueArgs CRYPTO)
+  set(oneValueArgs CRYPTO LDSCRIPT)
   set(multiValueArgs SRCS)
   cmake_parse_arguments(ADD_YPC_APPLET "${options}"
       "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
@@ -52,6 +52,18 @@ function(add_ypc_applet target)
     if((NOT ADD_YPC_APPLET_CRYPTO STREQUAL "stdeth") AND (NOT ADD_YPC_APPLET_CRYPTO STREQUAL "gmssl"))
       message(FATAL_ERROR "add_ypc_applet can only use 'stdeth' or 'gmssl' for CRYPTO " )
     endif()
+
+  if("${ADD_YPC_APPLET_LDSCRIPT}" STREQUAL "")
+    if(SGX_MODE STREQUAL "Debug" AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/default_enclave_debug.lds")
+      set(ADD_YPC_APPLET_LDSCRIPT "${CMAKE_CURRENT_LIST_DIR}/default_enclave_debug.lds")
+    elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/default_enclave.lds")
+      set(ADD_YPC_APPLET_LDSCRIPT "${CMAKE_CURRENT_LIST_DIR}/default_enclave.lds")
+    endif()
+  endif()
+  set(_ypc_lds_args "")
+  if(NOT "${ADD_YPC_APPLET_LDSCRIPT}" STREQUAL "")
+    set(_ypc_lds_args LDSCRIPT "${ADD_YPC_APPLET_LDSCRIPT}")
+  endif()
 
   fid_compute_edl_fingerprint(
     applet_edl_fingerprint
@@ -64,6 +76,7 @@ function(add_ypc_applet target)
     EDL ${YPC_INCLUDE_DIR}/ypc/edl/eparser.edl
     EDL_SEARCH_PATHS ${YPC_INCLUDE_DIR}/ypc/edl/util/:${YPC_INCLUDE_DIR}/ypc/edl/:${YPC_INCLUDE_DIR}/ypc/stbox/
     EDL_DEPENDS ${applet_edl_fingerprint_DEPENDENCIES}
+    ${_ypc_lds_args}
   )
   # Tag the applet so enclave_sign() can emit its parser registry fragment.
   # Without the analyzer toolkit the applet simply stays unregistered.

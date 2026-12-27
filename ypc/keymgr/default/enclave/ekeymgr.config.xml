@@ -1,6 +1,6 @@
 <EnclaveConfiguration>
   <ProdID>0</ProdID>
-  <ISVSVN>0</ISVSVN>
+  <ISVSVN>1</ISVSVN>
   <StackMaxSize>0x80000</StackMaxSize>
   <HeapMaxSize>0x4000000</HeapMaxSize>
   <TCSNum>10</TCSNum>
