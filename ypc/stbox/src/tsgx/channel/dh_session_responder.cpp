@@ -42,7 +42,9 @@ dh_session_responder_instance::exchange_report(sgx_dh_msg2_t *dh_msg2,
     end_session();
     return static_cast<stx_status>(se_ret);
   }
-  if (m_verify_peer_enclave_trust(&initiator_identity) != stx_status::success) {
+  if (!m_verify_peer_enclave_trust_set ||
+      m_verify_peer_enclave_trust == nullptr ||
+      m_verify_peer_enclave_trust(&initiator_identity) != stx_status::success) {
     end_session();
     return stx_status::invalid_session;
   }

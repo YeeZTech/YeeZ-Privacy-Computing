@@ -10,6 +10,11 @@ bool is_certified_signer(
     sgx_dh_session_enclave_identity_t *peer_enclave_identity,
     std::shared_ptr<nt<stbox::bytes>::access_list_package_t> policy) {
 
+  if (peer_enclave_identity == nullptr) {
+    LOG(ERROR) << "peer_enclave_identity is null";
+    return false;
+  }
+
   if (/*peer_enclave_identity->isv_prod_id != RESPONDER_PRODID || */
       0 == (peer_enclave_identity->attributes.flags & SGX_FLAGS_INITTED)) {
     LOG(ERROR) << "SGX_FLAGS_INITTED error";
@@ -101,6 +106,7 @@ bool is_certified_signer(
     return true;
   }
 
-      return true;
+  LOG(ERROR) << "unknown access_list_type " << tag;
+  return false;
 }
 } // namespace ypc

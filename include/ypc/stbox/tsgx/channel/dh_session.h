@@ -44,7 +44,7 @@ public:
   }
   inline void set_verify_peer(const verify_peer_func_t &func) {
     m_verify_peer_enclave_trust = func;
-    m_verify_peer_enclave_trust_set = true;
+    m_verify_peer_enclave_trust_set = static_cast<bool>(func);
   }
   // TODO: maybe send_request_recv_response is only for initiator,
   // while generate_response is only for responder.

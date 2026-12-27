@@ -1,8 +1,10 @@
 #include "ekeymgr_t.h" /* print_string */
+#include "ypc/common/access_policy.h"
 #include "ypc/common/crypto_prefix.h"
 #include "ypc/core_t/ecommon/signer_verify.h"
 #include "ypc/keymgr/default/enclave/common.h"
 #include "ypc/stbox/ebyte.h"
+#include "ypc/stbox/exception.h"
 #include "ypc/stbox/scope_guard.h"
 #include "ypc/stbox/stx_common.h"
 
@@ -43,13 +45,29 @@ uint64_t get_keymgr_version(){
 }
 
 uint32_t set_access_control_policy(uint8_t *policy, uint32_t in_size) {
+  if (policy == nullptr || in_size == 0) {
+    return stbox::stx_status::invalid_parameter;
+  }
   try {
-    access_control_policy = std::make_shared<ypc::nt<stbox::bytes>::access_list_package_t>();
-    *access_control_policy = ypc::make_package<
-        ypc::nt<stbox::bytes>::access_list_package_t>::from_bytes(policy,
-                                                                  in_size);
+    using ntt = ypc::nt<stbox::bytes>;
+    auto parsed = std::make_shared<ntt::access_list_package_t>();
+    *parsed = ypc::make_package<ntt::access_list_package_t>::from_bytes(
+        policy, in_size);
+    const auto tag = parsed->get<ntt::access_list_type>();
+    if (tag != ypc::utc::access_policy_whitelist &&
+        tag != ypc::utc::access_policy_blacklist) {
+      LOG(ERROR) << "invalid access_list_type: " << tag;
+      return stbox::stx_status::invalid_parameter;
+    }
+    access_control_policy = parsed;
+  } catch (const stbox::st_error &e) {
+    LOG(ERROR) << "st_error when set_access_control_policy: " << e.what();
+    return static_cast<uint32_t>(e.status());
   } catch (const std::exception &e) {
     LOG(ERROR) << "error when make_package::from_bytes " << e.what();
+    return stbox::stx_status::invalid_parameter;
+  } catch (...) {
+    LOG(ERROR) << "unknown error when set_access_control_policy";
     return stbox::stx_status::invalid_parameter;
   }
   return stbox::stx_status::success;
@@ -57,7 +75,7 @@ uint32_t set_access_control_policy(uint8_t *policy, uint32_t in_size) {
 
 stbox::stx_status verify_peer_enclave_trust(
     sgx_dh_session_enclave_identity_t *peer_enclave_identity) {
-  if (!peer_enclave_identity) {
+  if (peer_enclave_identity == nullptr) {
     LOG(ERROR) << "(!peer_enclave_identity): invalid peer enclave identity";
     return stbox::stx_status::invalid_parameter_error;
   }
@@ -68,31 +86,42 @@ stbox::stx_status verify_peer_enclave_trust(
   return stbox::stx_status::success;
 }
 
+std::shared_ptr<stbox::dh_session_responder> get_dh_resp_session() {
+  if (dh_resp_session == nullptr) {
+    dh_resp_session = std::make_shared<stbox::dh_session_responder>();
+    dh_resp_session->set_verify_peer(verify_peer_enclave_trust);
+  }
+  return dh_resp_session;
+}
+
 uint32_t msession_request(sgx_dh_msg1_t *dh_msg1, uint32_t *session_id) {
   try {
-    if (!dh_resp_session) {
-      dh_resp_session = std::make_shared<stbox::dh_session_responder>();
-      dh_resp_session->set_verify_peer(verify_peer_enclave_trust);
-    }
     return static_cast<uint32_t>(
-        dh_resp_session->session_request(dh_msg1, session_id));
-
-  } catch (std::exception &e) {
+        get_dh_resp_session()->session_request(dh_msg1, session_id));
+  } catch (const stbox::st_error &e) {
+    LOG(ERROR) << "session_request get st_error " << e.what();
+    return static_cast<uint32_t>(e.status());
+  } catch (const std::exception &e) {
     LOG(ERROR) << "session_request get exception " << e.what();
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  } catch (...) {
+    LOG(ERROR) << "session_request get unknown exception";
     return static_cast<uint32_t>(stx_status::error_unexpected);
   }
 }
 uint32_t mexchange_report(sgx_dh_msg2_t *dh_msg2, sgx_dh_msg3_t *dh_msg3,
                           uint32_t session_id) {
   try {
-    if (!dh_resp_session) {
-      dh_resp_session = std::make_shared<stbox::dh_session_responder>();
-    }
     return static_cast<uint32_t>(
-        dh_resp_session->exchange_report(dh_msg2, dh_msg3, session_id));
-
-  } catch (std::exception &e) {
+        get_dh_resp_session()->exchange_report(dh_msg2, dh_msg3, session_id));
+  } catch (const stbox::st_error &e) {
+    LOG(ERROR) << "exchange_report get st_error " << e.what();
+    return static_cast<uint32_t>(e.status());
+  } catch (const std::exception &e) {
     LOG(ERROR) << "exchange_report get exception " << e.what();
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  } catch (...) {
+    LOG(ERROR) << "exchange_report get unknown exception";
     return static_cast<uint32_t>(stx_status::error_unexpected);
   }
 }
@@ -172,6 +201,7 @@ uint32_t forward_private_key(const uint8_t *encrypted_private_key,
                              uint32_t epkey_size, const uint8_t *ehash,
                              uint32_t ehash_size, const uint8_t *sig,
                              uint32_t sig_size) {
+  try {
   if (encrypted_private_key == nullptr || epublic_key == nullptr ||
       ehash == nullptr || sig == nullptr) {
     return stbox::stx_status::invalid_parameter;
@@ -236,6 +266,16 @@ uint32_t forward_private_key(const uint8_t *encrypted_private_key,
   LOG(INFO) << "forward private key succ!";
 
   return se_ret;
+  } catch (const stbox::st_error &e) {
+    LOG(ERROR) << "forward_private_key get st_error " << e.what();
+    return static_cast<uint32_t>(e.status());
+  } catch (const std::exception &e) {
+    LOG(ERROR) << "forward_private_key get exception " << e.what();
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  } catch (...) {
+    LOG(ERROR) << "forward_private_key get unknown exception";
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  }
 }
 
 stbox::bytes handle_pkg(const uint8_t *data, size_t data_len,
@@ -288,27 +328,32 @@ uint32_t mgenerate_response(secure_message_t *req_message,
                             secure_message_t *resp_message,
                             size_t resp_message_size, uint32_t session_id) {
   try {
-    if (!dh_resp_session) {
-      dh_resp_session = std::make_shared<stbox::dh_session_responder>();
-    }
-    return static_cast<uint32_t>(dh_resp_session->generate_response(
+    return static_cast<uint32_t>(get_dh_resp_session()->generate_response(
         req_message, req_message_size, handle_pkg, max_payload_size,
         resp_message, resp_message_size, session_id));
-
-  } catch (std::exception &e) {
+  } catch (const stbox::st_error &e) {
+    LOG(ERROR) << "generate_response get st_error " << e.what();
+    return static_cast<uint32_t>(e.status());
+  } catch (const std::exception &e) {
     LOG(ERROR) << "generate_response get exception " << e.what();
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  } catch (...) {
+    LOG(ERROR) << "generate_response get unknown exception";
     return static_cast<uint32_t>(stx_status::error_unexpected);
   }
 }
 uint32_t mend_session(uint32_t session_id) {
   try {
-    if (!dh_resp_session) {
-      dh_resp_session = std::make_shared<stbox::dh_session_responder>();
-    }
-    return static_cast<uint32_t>(dh_resp_session->end_session(session_id));
-
-  } catch (std::exception &e) {
+    return static_cast<uint32_t>(
+        get_dh_resp_session()->end_session(session_id));
+  } catch (const stbox::st_error &e) {
+    LOG(ERROR) << "end_session get st_error " << e.what();
+    return static_cast<uint32_t>(e.status());
+  } catch (const std::exception &e) {
     LOG(ERROR) << "end_session get exception " << e.what();
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  } catch (...) {
+    LOG(ERROR) << "end_session get unknown exception";
     return static_cast<uint32_t>(stx_status::error_unexpected);
   }
 }
@@ -316,24 +361,39 @@ uint32_t mend_session(uint32_t session_id) {
 uint32_t create_report_for_pkey(const sgx_target_info_t *p_qe3_target,
                                 const uint8_t *pkey, uint32_t pkey_size,
                                 sgx_report_t *p_report) {
-  if (p_qe3_target == nullptr || pkey == nullptr || p_report == nullptr) {
-    return SGX_ERROR_INVALID_PARAMETER;
-  }
-  stbox::bytes skey;
-  auto se_ret = load_and_check_key_pair(pkey, pkey_size, skey);
-  if (se_ret) {
-    LOG(ERROR) << "load and check key pair error: " << se_ret;
-    return se_ret;
-  }
+  try {
+    if (p_qe3_target == nullptr || pkey == nullptr || p_report == nullptr) {
+      return SGX_ERROR_INVALID_PARAMETER;
+    }
+    stbox::bytes skey;
+    auto se_ret = load_and_check_key_pair(pkey, pkey_size, skey);
+    if (se_ret != 0) {
+      LOG(ERROR) << "load and check key pair error: " << se_ret;
+      return se_ret;
+    }
 
-  sgx_report_data_t report_data = {0};
-  // TODO we may add more info here, like version
-  stbox::bytes hash;
-  auto all = stbox::bytes(pkey, pkey_size) + stbox::get_enclave_hash();
-  ecc::hash_256(all, hash);
-  memcpy(report_data.d, hash.data(), hash.size());
+    sgx_report_data_t report_data = {0};
+    // TODO we may add more info here, like version
+    stbox::bytes hash;
+    auto all = stbox::bytes(pkey, pkey_size) + stbox::get_enclave_hash();
+    se_ret = ecc::hash_256(all, hash);
+    if (se_ret != 0) {
+      LOG(ERROR) << "hash_256 error: " << se_ret;
+      return se_ret;
+    }
+    memcpy(report_data.d, hash.data(), hash.size());
 
-  sgx_status_t sgx_error =
-      sgx_create_report(p_qe3_target, &report_data, p_report);
-  return sgx_error;
+    sgx_status_t sgx_error =
+        sgx_create_report(p_qe3_target, &report_data, p_report);
+    return sgx_error;
+  } catch (const stbox::st_error &e) {
+    LOG(ERROR) << "create_report_for_pkey get st_error " << e.what();
+    return static_cast<uint32_t>(e.status());
+  } catch (const std::exception &e) {
+    LOG(ERROR) << "create_report_for_pkey get exception " << e.what();
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  } catch (...) {
+    LOG(ERROR) << "create_report_for_pkey get unknown exception";
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  }
 }
