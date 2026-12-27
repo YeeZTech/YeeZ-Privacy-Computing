@@ -993,7 +993,16 @@ int sm2_jacobian_point_equ_hex(const SM2_JACOBIAN_POINT *P, const char hex[128])
 int sm2_point_is_on_curve(const SM2_POINT *P)
 {
 	SM2_JACOBIAN_POINT T;
+	if (!P) {
+		return -1;
+	}
 	sm2_jacobian_point_from_bytes(&T, (const uint8_t *)P);
+	if (sm2_bn_cmp(T.X, SM2_P) >= 0 || sm2_bn_cmp(T.Y, SM2_P) >= 0) {
+		return -1;
+	}
+	if (sm2_bn_is_zero(T.X) && sm2_bn_is_zero(T.Y)) {
+		return -1;
+	}
 	return sm2_jacobian_point_is_on_curve(&T);
 }
 
@@ -1029,7 +1038,7 @@ int sm2_point_from_x(SM2_POINT *P, const uint8_t x[32], int y)
 	sm2_bn_clean(_g);
 	sm2_bn_clean(_z);
 
-	if (!sm2_point_is_on_curve(P)) {
+	if (sm2_point_is_on_curve(P) != 1) {
 		return -1;
 	}
 	return 1;

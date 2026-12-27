@@ -163,14 +163,20 @@ uint32_t sm2_ecc::ecdh_shared_key(const uint8_t *skey, uint32_t skey_size,
     return stbox::stx_status::ecc_invalid_pkey_size;
   }
 
-  SM2_KEY key;
-  int res = sm2_key_set_private_key(&key, skey);
-  if (res == -1) {
-    return stbox::stx_status::sm2_point_generate_error;
+  SM2_POINT peer_public = {};
+  SM2_POINT out = {};
+  memcpy(&peer_public, public_key, pkey_size);
+  if (sm2_point_is_on_curve(&peer_public) != 1) {
+    LOG(ERROR) << "invalid SM2 peer public key";
+    return stbox::stx_status::sm2_shared_key_error;
   }
 
-  SM2_POINT peer_public, out;
-  memcpy(&peer_public, public_key, pkey_size);
+  SM2_KEY key = {};
+  int res = sm2_key_set_private_key(&key, skey);
+  if (res == -1) {
+    gmssl_secure_clear(&key, sizeof(key));
+    return stbox::stx_status::sm2_point_generate_error;
+  }
 
   int ecdh_res = sm2_ecdh(&key, &peer_public, &out);
   gmssl_secure_clear(&key, sizeof(key));

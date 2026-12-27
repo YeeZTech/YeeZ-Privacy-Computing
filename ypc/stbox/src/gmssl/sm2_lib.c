@@ -135,6 +135,13 @@ int sm2_do_verify(const SM2_KEY *key, const uint8_t dgst[32], const SM2_SIGNATUR
 		return -1;
 	}
 
+	if (!key || !dgst || !sig) {
+		return -1;
+	}
+	if (sm2_point_is_on_curve(&key->public_key) != 1) {
+		return -1;
+	}
+
 	// parse public key
 	sm2_jacobian_point_from_bytes(P, (const uint8_t *)&key->public_key);
 					//print_point("P", P);
@@ -520,16 +527,15 @@ int sm2_do_decrypt(const SM2_KEY *key, const SM2_CIPHERTEXT *in, uint8_t *out, s
 
 	// FIXME: check SM2_CIPHERTEXT format
 
-	// check C1
-	sm2_jacobian_point_from_bytes(P, (uint8_t *)&in->point);
-	//point_print(stdout, P, 0, 2);
-
-	/*
-	if (!sm2_jacobian_point_is_on_curve(P)) {
-		fprintf(stderr, "%s %d: invalid ciphertext\n", __FILE__, __LINE__);
+	if (!key || !in || !out || !outlen) {
 		return -1;
 	}
-	*/
+
+	// check C1
+	if (sm2_point_is_on_curve(&in->point) != 1) {
+		return -1;
+	}
+	sm2_jacobian_point_from_bytes(P, (uint8_t *)&in->point);
 
 	// d * C1 = (x2, y2)
 	sm2_bn_from_bytes(d, key->private_key);
@@ -663,6 +669,9 @@ int sm2_decrypt(const SM2_KEY *key, const uint8_t *in, size_t inlen, uint8_t *ou
 int sm2_ecdh(const SM2_KEY *key, const SM2_POINT *peer_public, SM2_POINT *out)
 {
 	if (!key || !peer_public || !out) {
+		return -1;
+	}
+	if (sm2_point_is_on_curve(peer_public) != 1) {
 		return -1;
 	}
 	if (sm2_point_mul(out, key->private_key, peer_public) != 1) {

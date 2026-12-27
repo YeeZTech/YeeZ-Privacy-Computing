@@ -83,11 +83,20 @@ uint32_t secp256k1_ecdh_sgx128::ecdh_shared_key(
   }
 
 
-  secp256k1_pubkey lpkey;
-  memcpy((uint8_t *)&lpkey, public_key, sizeof(secp256k1_pubkey));
-  ::ypc::utc::change_pubkey_endian((uint8_t *)&lpkey, sizeof(secp256k1_pubkey));
-
-  auto ctx = init_secp256k1_context();
+  auto *ctx = init_secp256k1_context();
+  if (ctx == nullptr) {
+    LOG(ERROR) << "secp256k1 context is null";
+    return stbox::stx_status::ecc_invalid_ctx_or_skey;
+  }
+  uint8_t uncompressed[65] = {0};
+  uncompressed[0] = SECP256K1_TAG_PUBKEY_UNCOMPRESSED;
+  memcpy(uncompressed + 1, public_key, sizeof(secp256k1_pubkey));
+  secp256k1_pubkey lpkey = {};
+  if (secp256k1_ec_pubkey_parse(ctx, &lpkey, uncompressed,
+                                sizeof(uncompressed)) != 1) {
+    LOG(ERROR) << "invalid secp256k1 peer public key";
+    return stbox::stx_status::ecc_secp256k1_ecdh_error;
+  }
   bytes ec256_dh_shared_key(32);
   auto se_ret = secp256k1_ecdh(ctx, ec256_dh_shared_key.data(), &lpkey, skey,
                                ecdh_hash_function_sha256, NULL);

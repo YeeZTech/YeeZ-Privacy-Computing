@@ -62,12 +62,22 @@ uint32_t secp256k1::generate_pkey_from_skey(const uint8_t *skey,
                << sizeof(secp256k1_pubkey);
     return stbox::stx_status::ecc_invalid_pkey_size;
   }
-  auto ret = secp256k1_ec_pubkey_create(ctx, (secp256k1_pubkey *)pkey, skey);
-  if (!ret) {
+  secp256k1_pubkey pub = {};
+  auto ret = secp256k1_ec_pubkey_create(ctx, &pub, skey);
+  if (ret == 0) {
     LOG(ERROR) << "Pubkey computation failed: " << ret;
     return stbox::stx_status::ecc_secp256k1_ec_pubkey_create_error;
   }
-  ::ypc::utc::change_pubkey_endian((uint8_t *)pkey, sizeof(secp256k1_pubkey));
+  uint8_t uncompressed[65] = {0};
+  size_t outlen = sizeof(uncompressed);
+  ret = secp256k1_ec_pubkey_serialize(ctx, uncompressed, &outlen, &pub,
+                                      SECP256K1_EC_UNCOMPRESSED);
+  if (ret == 0 || outlen != sizeof(uncompressed) ||
+      uncompressed[0] != SECP256K1_TAG_PUBKEY_UNCOMPRESSED) {
+    LOG(ERROR) << "Pubkey serialization failed: " << ret;
+    return stbox::stx_status::ecc_secp256k1_ec_pubkey_create_error;
+  }
+  memcpy(pkey, uncompressed + 1, sizeof(secp256k1_pubkey));
   return stbox::stx_status::success;
   //return SGX_SUCCESS;
 }
@@ -151,10 +161,15 @@ uint32_t secp256k1::verify_signature(
     return stbox::stx_status::ecc_invalid_ctx_or_skey;
   }
 
-  secp256k1_pubkey secp256k1_pkey;
-  memcpy(&secp256k1_pkey, public_key, sizeof(secp256k1_pubkey));
-  ::ypc::utc::change_pubkey_endian((uint8_t *)&secp256k1_pkey,
-                                   sizeof(secp256k1_pubkey));
+  uint8_t uncompressed[65] = {0};
+  uncompressed[0] = SECP256K1_TAG_PUBKEY_UNCOMPRESSED;
+  memcpy(uncompressed + 1, public_key, sizeof(secp256k1_pubkey));
+  secp256k1_pubkey secp256k1_pkey = {};
+  if (secp256k1_ec_pubkey_parse(ctx, &secp256k1_pkey, uncompressed,
+                                sizeof(uncompressed)) != 1) {
+    LOG(ERROR) << "invalid secp256k1 public key";
+    return stbox::stx_status::ecc_secp256_ecdsa_verify_error;
+  }
 
   const int recid = static_cast<int>(sig[64]) - 27;
   if (recid < 0 || recid > 3) {

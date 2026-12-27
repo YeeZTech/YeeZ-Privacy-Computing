@@ -88,6 +88,9 @@ int sm2_key_set_public_key(SM2_KEY *key, const SM2_POINT *public_key)
 	if (!key || !public_key) {
 		return -1;
 	}
+	if (sm2_point_is_on_curve(public_key) != 1) {
+		return -1;
+	}
 	memset(key, 0, sizeof(SM2_KEY));
 	key->public_key = *public_key;
 	return 1;
