@@ -4,6 +4,8 @@
 #include "ypc/stbox/stx_status.h"
 #include "ypc/stbox/tsgx/channel/dh_cdef.h"
 #include "ypc/stbox/tsgx/ocall.h"
+#include <cstdint>
+#include <mutex>
 #include <sgx_attributes.h>
 #include <sgx_ecp_types.h>
 #include <sgx_eid.h>
@@ -23,7 +25,7 @@ public:
   dh_session(dh_session &&) = delete;
   dh_session &operator=(const dh_session &) = delete;
   dh_session &operator=(dh_session &&) = delete;
-  virtual ~dh_session() = default;
+  virtual ~dh_session();
 
   typedef ocall<uint32_t(uint32_t session_id, secure_message_t *req_message,
                          size_t req_message_len, size_t max_out_buff_size,
@@ -64,7 +66,12 @@ public:
                     secure_message_t *resp_message, size_t resp_message_size);
 
   bool is_in_progress() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
     return m_status == session_status::in_progress;
+  }
+  bool is_closed() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_status == session_status::closed;
   }
   inline const sgx_dh_session_enclave_identity_t &self_identity() const {
     return m_self_identity;
@@ -74,6 +81,9 @@ public:
   }
 
 protected:
+  void close_and_wipe_locked();
+
+  mutable std::mutex m_mutex;
   union {
     struct {
       sgx_dh_session_t dh_session;
@@ -81,7 +91,8 @@ protected:
 
     struct {
       sgx_key_128bit_t AEK; // Session Key
-      uint32_t counter;     // Used to store Message Sequence Number
+      uint64_t send_seq;    // Monotonic outgoing sequence number (starts at 1)
+      uint64_t recv_seq;    // Expected incoming sequence number (starts at 1)
     } active;
   } m_state;
   uint32_t m_session_id; // Identifies the current session

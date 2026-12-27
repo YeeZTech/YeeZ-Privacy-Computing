@@ -1,6 +1,7 @@
 #pragma once
 #include "ypc/stbox/tsgx/channel/dh_session.h"
 #include <map>
+#include <mutex>
 
 namespace stbox {
 class dh_session_responder_instance : public dh_session {
@@ -12,6 +13,10 @@ public:
 
 class dh_session_responder {
 public:
+  static constexpr size_t kMaxActiveSessions = 256;
+
+  dh_session_responder() : m_next_session_id(1) {}
+
   // Handle the request from Source Enclave for a session
   stx_status session_request(sgx_dh_msg1_t *dh_msg1, uint32_t *session_id);
 
@@ -31,10 +36,12 @@ public:
 
   using send_request_func_t = dh_session::send_request_func_t;
   inline void set_send_request_func(const send_request_func_t &func) {
+    std::lock_guard<std::mutex> lock(m_sessions_mutex);
     m_send_request_ocall = func;
   }
   using verify_peer_func_t = dh_session::verify_peer_func_t;
   inline void set_verify_peer(const verify_peer_func_t &func) {
+    std::lock_guard<std::mutex> lock(m_sessions_mutex);
     m_verify_peer_enclave_trust = func;
   }
 
@@ -46,6 +53,7 @@ protected:
   stx_status generate_session_id(uint32_t &session_id);
 
 protected:
+  mutable std::mutex m_sessions_mutex;
   std::map<uint32_t, std::shared_ptr<dh_session_responder_instance>>
       m_all_sessions;
   uint32_t m_next_session_id;
