@@ -77,7 +77,7 @@ void sm2_bn_to_bits(const SM2_BN a, char bits[256]);
 void sm2_bn_set_word(SM2_BN r, uint32_t a);
 void sm2_bn_add(SM2_BN r, const SM2_BN a, const SM2_BN b);
 void sm2_bn_sub(SM2_BN ret, const SM2_BN a, const SM2_BN b);
-void sm2_bn_rand_range(
+int sm2_bn_rand_range(
     SM2_BN r, const SM2_BN range); // 这个函数需要修改一下，从外部引入随机数
 
 #define sm2_bn_init(r) memset((r), 0, sizeof(SM2_BN))
@@ -119,7 +119,7 @@ void sm2_fn_exp(SM2_Fn r, const SM2_Fn a, const SM2_Fn e);
 void sm2_fn_neg(SM2_Fn r, const SM2_Fn a);
 void sm2_fn_sqr(SM2_Fn r, const SM2_Fn a);
 void sm2_fn_inv(SM2_Fn r, const SM2_Fn a);
-void sm2_fn_rand(SM2_Fn r);
+int sm2_fn_rand(SM2_Fn r);
 
 #define sm2_fn_init(r) sm2_bn_init(r)
 #define sm2_fn_set_zero(r) sm2_bn_set_zero(r)

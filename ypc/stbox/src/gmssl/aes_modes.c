@@ -133,7 +133,7 @@ int aes_cbc_padding_decrypt(const AES_KEY *key, const uint8_t iv[16],
 static void ctr_incr(uint8_t a[16])
 {
 	int i;
-	for (i = 15; i > 0; i--) {
+	for (i = 15; i >= 0; i--) {
 		a[i]++;
 		if (a[i]) break;
 	}
@@ -166,6 +166,11 @@ int aes_gcm_encrypt(const AES_KEY *key, const uint8_t *iv, size_t ivlen,
 	uint8_t Y[16];
 	uint8_t T[16];
 
+	if (!key || !iv || ivlen == 0 || !tag || taglen < 12 || taglen > 16 ||
+	    (aadlen > 0 && !aad) || (inlen > 0 && (!in || !out))) {
+		return -1;
+	}
+
 	aes_encrypt(key, H, H);
 
 	if (ivlen == 12) {
@@ -184,6 +189,7 @@ int aes_gcm_encrypt(const AES_KEY *key, const uint8_t *iv, size_t ivlen,
 		ctr_incr(Y);
 		aes_encrypt(key, Y, block);
 		gmssl_memxor(pout, pin, block, len);
+		gmssl_secure_clear(block, sizeof(block));
 		pin += len;
 		pout += len;
 		left -= len;
@@ -191,6 +197,9 @@ int aes_gcm_encrypt(const AES_KEY *key, const uint8_t *iv, size_t ivlen,
 
 	ghash(H, aad, aadlen, out, inlen, H);
 	gmssl_memxor(tag, T, H, taglen);
+	gmssl_secure_clear(H, sizeof(H));
+	gmssl_secure_clear(Y, sizeof(Y));
+	gmssl_secure_clear(T, sizeof(T));
 	return 1;
 }
 
@@ -205,6 +214,11 @@ int aes_gcm_decrypt(const AES_KEY *key, const uint8_t *iv, size_t ivlen,
 	uint8_t Y[16];
 	uint8_t T[16];
 
+	if (!key || !iv || ivlen == 0 || !tag || taglen < 12 || taglen > 16 ||
+	    (aadlen > 0 && !aad) || (inlen > 0 && (!in || !out))) {
+		return -1;
+	}
+
 	aes_encrypt(key, H, H);
 
 	if (ivlen == 12) {
@@ -218,7 +232,10 @@ int aes_gcm_decrypt(const AES_KEY *key, const uint8_t *iv, size_t ivlen,
 	ghash(H, aad, aadlen, in, inlen, H);
 	aes_encrypt(key, Y, T);
 	gmssl_memxor(T, T, H, taglen);
-	if (memcmp(T, tag, taglen) != 0) {
+	if (gmssl_secure_memcmp(T, tag, taglen) != 0) {
+		gmssl_secure_clear(H, sizeof(H));
+		gmssl_secure_clear(Y, sizeof(Y));
+		gmssl_secure_clear(T, sizeof(T));
 		return -1;
 	}
 
@@ -228,9 +245,13 @@ int aes_gcm_decrypt(const AES_KEY *key, const uint8_t *iv, size_t ivlen,
 		ctr_incr(Y);
 		aes_encrypt(key, Y, block);
 		gmssl_memxor(pout, pin, block, len);
+		gmssl_secure_clear(block, sizeof(block));
 		pin += len;
 		pout += len;
 		left -= len;
 	}
+	gmssl_secure_clear(H, sizeof(H));
+	gmssl_secure_clear(Y, sizeof(Y));
+	gmssl_secure_clear(T, sizeof(T));
 	return 1;
 }

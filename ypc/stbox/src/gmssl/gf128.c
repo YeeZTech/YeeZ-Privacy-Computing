@@ -109,40 +109,24 @@ gf128_t gf128_add(gf128_t a, gf128_t b)
 gf128_t gf128_mul(gf128_t a, gf128_t b)
 {
 	gf128_t r = {0, 0};
-	uint64_t mask = (uint64_t)1 << 63;
 	int i;
 
 	for (i = 0; i < 64; i++) {
-		if (r.hi & mask) {
-			r.hi = r.hi << 1 | r.lo >> 63;
-			r.lo = (r.lo << 1);
-			r.lo ^= 0x87;
-		} else {
-			r.hi = r.hi << 1 | r.lo >> 63;
-			r.lo = r.lo << 1;
-		}
-
-		if (b.hi & mask) {
-			r.hi ^= a.hi;
-			r.lo ^= a.lo;
-		}
-
+		uint64_t r_msb = (uint64_t)0 - (r.hi >> 63);
+		uint64_t b_msb = (uint64_t)0 - (b.hi >> 63);
+		r.hi = (r.hi << 1) | (r.lo >> 63);
+		r.lo = (r.lo << 1) ^ (r_msb & 0x87ULL);
+		r.hi ^= a.hi & b_msb;
+		r.lo ^= a.lo & b_msb;
 		b.hi <<= 1;
 	}
 	for (i = 0; i < 64; i++) {
-		if (r.hi & mask) {
-			r.hi = r.hi << 1 | r.lo >> 63;
-			r.lo = (r.lo << 1) ^ 0x87;
-		} else {
-			r.hi = r.hi << 1 | r.lo >> 63;
-			r.lo = r.lo << 1;
-		}
-
-		if (b.lo & mask) {
-			r.hi ^= a.hi;
-			r.lo ^= a.lo;
-		}
-
+		uint64_t r_msb = (uint64_t)0 - (r.hi >> 63);
+		uint64_t b_msb = (uint64_t)0 - (b.lo >> 63);
+		r.hi = (r.hi << 1) | (r.lo >> 63);
+		r.lo = (r.lo << 1) ^ (r_msb & 0x87ULL);
+		r.hi ^= a.hi & b_msb;
+		r.lo ^= a.lo & b_msb;
 		b.lo <<= 1;
 	}
 
@@ -152,16 +136,9 @@ gf128_t gf128_mul(gf128_t a, gf128_t b)
 gf128_t gf128_mul2(gf128_t a)
 {
 	gf128_t r;
-
-	if (a.hi & ((uint64_t)1 << 63)) {
-		r.hi = a.hi << 1 | a.lo >> 63;
-		r.lo = a.lo << 1;
-		r.lo ^= 0x87;
-	} else {
-		r.hi = a.hi << 1 | a.lo >> 63;
-		r.lo = a.lo << 1;
-	}
-
+	uint64_t a_msb = (uint64_t)0 - (a.hi >> 63);
+	r.hi = (a.hi << 1) | (a.lo >> 63);
+	r.lo = (a.lo << 1) ^ (a_msb & 0x87ULL);
 	return r;
 }
 

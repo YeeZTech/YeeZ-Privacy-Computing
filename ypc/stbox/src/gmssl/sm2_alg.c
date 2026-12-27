@@ -53,6 +53,10 @@
 #include <gmssl/sm2.h>
 #include <gmssl/sm3.h>
 #include <gmssl/asn1.h>
+#include <gmssl/mem.h>
+#ifdef YPC_SGX
+#include <sgx_trts.h>
+#endif
 #include <gmssl/endian.h>
 
 
@@ -200,7 +204,7 @@ int sm2_bn_from_asn1_integer(SM2_BN r, const uint8_t *d, size_t dlen)
 	if (dlen > sizeof(buf)) {
 		return -1;
 	}
-	memcmp(buf + sizeof(buf) - dlen, d, dlen);
+	memcpy(buf + sizeof(buf) - dlen, d, dlen);
 	sm2_bn_from_bytes(r, buf);
 	return 1;
 }
@@ -282,31 +286,57 @@ void sm2_bn_sub(SM2_BN ret, const SM2_BN a, const SM2_BN b)
 	sm2_bn_copy(ret, r);
 }
 
-void rand_bytes(uint8_t *buf, size_t len) {
+static int rand_bytes(uint8_t *buf, size_t len) {
+	if (!buf || len == 0) {
+		return -1;
+	}
 #ifdef YPC_SGX
-#include <sgx_trts.h>
-  sgx_read_rand(buf, len);
+	if (sgx_read_rand(buf, len) != SGX_SUCCESS) {
+		return -1;
+	}
+	return 1;
 #else
-  FILE *fp;
-  if (!(fp = fopen("/dev/urandom", "rb"))) {
-    return;
-  }
-  if (fread(buf, 1, len, fp) != len) {
-    fclose(fp);
-    return;
-  }
-  fclose(fp);
+	FILE *fp = fopen("/dev/urandom", "rb");
+	if (!fp) {
+		return -1;
+	}
+	size_t total = 0;
+	while (total < len) {
+		size_t n = fread(buf + total, 1, len - total, fp);
+		if (n == 0) {
+			fclose(fp);
+			return -1;
+		}
+		total += n;
+	}
+	fclose(fp);
+	return 1;
 #endif
 }
 
 // FIXME: get random from outside
-void sm2_bn_rand_range(SM2_BN r, const SM2_BN range)
+int sm2_bn_rand_range(SM2_BN r, const SM2_BN range)
 {
 	uint8_t buf[32];
-	do {
-    rand_bytes(buf, sizeof(buf));
+	int attempts;
+	if (!r || !range || sm2_bn_is_zero(range)) {
+		return -1;
+	}
+	for (attempts = 0; attempts < 1024; attempts++) {
+		if (rand_bytes(buf, sizeof(buf)) != 1) {
+			gmssl_secure_clear(buf, sizeof(buf));
+			sm2_bn_clean(r);
+			return -1;
+		}
 		sm2_bn_from_bytes(r, buf);
-	} while (sm2_bn_cmp(r, range) >= 0);
+		if (sm2_bn_cmp(r, range) < 0) {
+			gmssl_secure_clear(buf, sizeof(buf));
+			return 1;
+		}
+	}
+	gmssl_secure_clear(buf, sizeof(buf));
+	sm2_bn_clean(r);
+	return -1;
 }
 
 typedef SM2_BN SM2_Fp;
@@ -704,9 +734,9 @@ void sm2_fn_inv(SM2_BN r, const SM2_BN a)
 	sm2_fn_exp(r, a, e);
 }
 
-void sm2_fn_rand(SM2_BN r)
+int sm2_fn_rand(SM2_BN r)
 {
-	sm2_bn_rand_range(r, SM2_N);
+	return sm2_bn_rand_range(r, SM2_N);
 }
 
 
@@ -926,6 +956,9 @@ void sm2_jacobian_point_mul(SM2_JACOBIAN_POINT *R, const SM2_BN k, const SM2_JAC
 		}
 	}
 	sm2_jacobian_point_copy(R, Q);
+	gmssl_secure_clear(bits, sizeof(bits));
+	gmssl_secure_clear(&_Q, sizeof(_Q));
+	gmssl_secure_clear(&_T, sizeof(_T));
 }
 
 void sm2_jacobian_point_to_bytes(const SM2_JACOBIAN_POINT *P, uint8_t out[64])

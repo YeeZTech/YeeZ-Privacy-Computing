@@ -49,35 +49,73 @@
 #include <string.h>
 #include <gmssl/sm2.h>
 #include <gmssl/asn1.h>
+#include <gmssl/mem.h>
 
 
 int sm2_key_generate(SM2_KEY *key)
 {
 	SM2_BN x;
 	SM2_BN y;
+	SM2_BN d_plus_one;
 	SM2_JACOBIAN_POINT _P, *P = &_P;
+	int attempts;
 
 	if (!key) {
 		return -1;
 	}
 	memset(key, 0, sizeof(SM2_KEY));
 
-	do {
-		sm2_bn_rand_range(x, SM2_N);
-	} while (sm2_bn_is_zero(x));
+	for (attempts = 0; attempts < 1024; attempts++) {
+		if (sm2_bn_rand_range(x, SM2_N) != 1) {
+			gmssl_secure_clear(x, sizeof(x));
+			return -1;
+		}
+		if (sm2_bn_is_zero(x)) {
+			continue;
+		}
+		sm2_bn_add(d_plus_one, x, SM2_ONE);
+		if (sm2_bn_cmp(d_plus_one, SM2_N) == 0) {
+			continue;
+		}
+		break;
+	}
+	gmssl_secure_clear(d_plus_one, sizeof(d_plus_one));
+	if (attempts >= 1024) {
+		gmssl_secure_clear(x, sizeof(x));
+		return -1;
+	}
 	sm2_bn_to_bytes(x, key->private_key);
 
 	sm2_jacobian_point_mul_generator(P, x);
 	sm2_jacobian_point_get_xy(P, x, y);
 	sm2_bn_to_bytes(x, key->public_key.x);
 	sm2_bn_to_bytes(y, key->public_key.y);
+	gmssl_secure_clear(x, sizeof(x));
+	gmssl_secure_clear(y, sizeof(y));
+	gmssl_secure_clear(&_P, sizeof(_P));
 	return 1;
 }
 
 int sm2_key_set_private_key(SM2_KEY *key, const uint8_t private_key[32])
 {
+	SM2_BN d;
+	SM2_BN d_plus_one;
+	if (!key || !private_key) {
+		return -1;
+	}
+	sm2_bn_from_bytes(d, private_key);
+	sm2_bn_add(d_plus_one, d, SM2_ONE);
+	if (sm2_bn_is_zero(d) || sm2_bn_cmp(d, SM2_N) >= 0 ||
+	    sm2_bn_cmp(d_plus_one, SM2_N) == 0) {
+		gmssl_secure_clear(d, sizeof(d));
+		gmssl_secure_clear(d_plus_one, sizeof(d_plus_one));
+		return -1;
+	}
+	gmssl_secure_clear(d, sizeof(d));
+	gmssl_secure_clear(d_plus_one, sizeof(d_plus_one));
 	memcpy(&key->private_key, private_key, 32);
 	if (sm2_point_mul_generator(&key->public_key, private_key) != 1) {
+		gmssl_secure_clear(key, sizeof(SM2_KEY));
 		return -1;
 	}
 	return 1;

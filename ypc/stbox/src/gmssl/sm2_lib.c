@@ -54,65 +54,91 @@
 #include <gmssl/sm3.h>
 #include <gmssl/asn1.h>
 #include <gmssl/endian.h>
+#include <gmssl/mem.h>
 
 int sm2_do_sign(const SM2_KEY *key, const uint8_t dgst[32], SM2_SIGNATURE *sig)
 {
 	SM2_JACOBIAN_POINT _P, *P = &_P;
 	SM2_BN d;
+	SM2_BN d_plus_one;
 	SM2_BN e;
 	SM2_BN k;
 	SM2_BN x;
 	SM2_BN r;
 	SM2_BN s;
+	int attempts = 0;
+
+	if (!key || !dgst || !sig) {
+		return -1;
+	}
 
 	sm2_bn_from_bytes(d, key->private_key);
-
-	// e = H(M)
-	sm2_bn_from_bytes(e, dgst);	//print_bn("e", e);
-
-retry:
-
-	// rand k in [1, n - 1]
-	do {
-		sm2_fn_rand(k);
-	} while (sm2_bn_is_zero(k));
-					//print_bn("k", k);
-
-	// (x, y) = kG
-	sm2_jacobian_point_mul_generator(P, k);
-	sm2_jacobian_point_get_xy(P, x, NULL);
-					//print_bn("x", x);
-
-
-	// r = e + x (mod n)
-	sm2_fn_add(r, e, x);		//print_bn("r = e + x (mod n)", r);
-
-	/* if r == 0 or r + k == n re-generate k */
-	if (sm2_bn_is_zero(r)) {
-		goto retry;
+	sm2_bn_add(d_plus_one, d, SM2_ONE);
+	if (sm2_bn_is_zero(d) || sm2_bn_cmp(d, SM2_N) >= 0 ||
+	    sm2_bn_cmp(d_plus_one, SM2_N) == 0) {
+		gmssl_secure_clear(d, sizeof(d));
+		gmssl_secure_clear(d_plus_one, sizeof(d_plus_one));
+		return -1;
 	}
-	sm2_bn_add(x, r, k);
-	if (sm2_bn_cmp(x, SM2_N) == 0) {
-		goto retry;
+	gmssl_secure_clear(d_plus_one, sizeof(d_plus_one));
+
+	for (attempts = 0; attempts < 1024; attempts++) {
+		// e = H(M)
+		sm2_bn_from_bytes(e, dgst);
+
+		// rand k in [1, n - 1]
+		if (sm2_fn_rand(k) != 1) {
+			gmssl_secure_clear(d, sizeof(d));
+			gmssl_secure_clear(k, sizeof(k));
+			return -1;
+		}
+		if (sm2_bn_is_zero(k)) {
+			continue;
+		}
+
+		// (x, y) = kG
+		sm2_jacobian_point_mul_generator(P, k);
+		sm2_jacobian_point_get_xy(P, x, NULL);
+
+		// r = e + x (mod n)
+		sm2_fn_add(r, e, x);
+
+		/* if r == 0 or r + k == n re-generate k */
+		if (sm2_bn_is_zero(r)) {
+			continue;
+		}
+		sm2_bn_add(x, r, k);
+		if (sm2_bn_cmp(x, SM2_N) == 0) {
+			continue;
+		}
+
+		/* s = ((1 + d)^-1 * (k - r * d)) mod n */
+		sm2_fn_mul(e, r, d);
+		sm2_fn_sub(k, k, e);
+		sm2_fn_add(e, SM2_ONE, d);
+		sm2_fn_inv(e, e);
+		sm2_fn_mul(s, e, k);
+
+		if (sm2_bn_is_zero(s)) {
+			continue;
+		}
+
+		sm2_bn_to_bytes(r, sig->r);
+		sm2_bn_to_bytes(s, sig->s);
+		gmssl_secure_clear(d, sizeof(d));
+		gmssl_secure_clear(k, sizeof(k));
+		gmssl_secure_clear(e, sizeof(e));
+		gmssl_secure_clear(x, sizeof(x));
+		gmssl_secure_clear(&_P, sizeof(_P));
+		return 1;
 	}
 
-	/* s = ((1 + d)^-1 * (k - r * d)) mod n */
-
-	sm2_fn_mul(e, r, d);		//print_bn("r*d", e);
-	sm2_fn_sub(k, k, e);		//print_bn("k-r*d", k);
-	sm2_fn_add(e, SM2_ONE, d);	//print_bn("1 +d", e);
-	sm2_fn_inv(e, e);		//print_bn("(1+d)^-1", e);
-	sm2_fn_mul(s, e, k);		//print_bn("s = ((1 + d)^-1 * (k - r * d)) mod n", s);
-
-	sm2_bn_clean(d);
-	sm2_bn_clean(k);
-	sm2_bn_to_bytes(r, sig->r);	//print_bn("r", r);
-	sm2_bn_to_bytes(s, sig->s);	//print_bn("s", s);
-
-
-	sm2_bn_clean(d);
-	sm2_bn_clean(k);
-	return 1;
+	gmssl_secure_clear(d, sizeof(d));
+	gmssl_secure_clear(k, sizeof(k));
+	gmssl_secure_clear(e, sizeof(e));
+	gmssl_secure_clear(x, sizeof(x));
+	gmssl_secure_clear(&_P, sizeof(_P));
+	return -1;
 }
 
 int sm2_do_verify(const SM2_KEY *key, const uint8_t dgst[32], const SM2_SIGNATURE *sig)
@@ -476,11 +502,29 @@ int sm2_do_encrypt(const SM2_KEY *key, const uint8_t *in, size_t inlen, SM2_CIPH
 	SM3_CTX sm3_ctx;
 	uint8_t buf[64];
 	int i;
+	int attempts;
+
+	if (!key || !in || !out || inlen == 0 || inlen > SM2_MAX_PLAINTEXT_SIZE) {
+		return -1;
+	}
+	if (sm2_point_is_on_curve(&key->public_key) != 1) {
+		return -1;
+	}
 
 	// rand k in [1, n - 1]
-	do {
-		sm2_bn_rand_range(k, SM2_N);
-	} while (sm2_bn_is_zero(k));
+	for (attempts = 0; attempts < 1024; attempts++) {
+		if (sm2_bn_rand_range(k, SM2_N) != 1) {
+			gmssl_secure_clear(k, sizeof(k));
+			return -1;
+		}
+		if (!sm2_bn_is_zero(k)) {
+			break;
+		}
+	}
+	if (attempts >= 1024) {
+		gmssl_secure_clear(k, sizeof(k));
+		return -1;
+	}
 
 	// C1 = k * G = (x1, y1)
 	sm2_jacobian_point_mul_generator(P, k);
@@ -512,6 +556,9 @@ int sm2_do_encrypt(const SM2_KEY *key, const uint8_t *in, size_t inlen, SM2_CIPH
 	sm3_update(&sm3_ctx, buf + 32, 32);
 	sm3_finish(&sm3_ctx, out->hash);
 
+	gmssl_secure_clear(k, sizeof(k));
+	gmssl_secure_clear(buf, sizeof(buf));
+	gmssl_secure_clear(&_P, sizeof(_P));
 	return 1;
 }
 
