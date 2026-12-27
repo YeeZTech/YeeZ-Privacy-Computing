@@ -1,6 +1,7 @@
 #pragma once
 #include <hpda/common/common.h>
 #include <limits>
+#include <stdexcept>
 #include <type_traits>
 
 namespace hpda {
@@ -36,22 +37,24 @@ public:
   loyd_impl(const PointIteratorType &points_begin,
             const PointIteratorType &points_end, const points_t &initial, int k,
             DistanceType delta)
-      : m_begin(points_begin), m_end(points_end), m_means(initial), m_k(k),
-        m_delta(delta * delta) {
+      : m_begin(points_begin), m_end(points_end), m_k(k),
+        m_delta(delta * delta), m_round(0), m_means(initial) {
     for (int i = 0; i < k; ++i) {
       m_last_means.push_back(PointType());
     }
   }
 
   void run() {
-    if (m_means.size() != m_k) {
+    if (m_k <= 0 || m_means.size() != static_cast<size_t>(m_k)) {
       throw std::runtime_error("loyd, inconsistent point number");
     }
+    m_clusters.clear();
     for (int i = 0; i < m_k; ++i) {
       m_clusters.push_back(point_refs_t());
     }
+    constexpr int kMaxRounds = 1000;
     m_round = 0;
-    while (!is_all_means_close_enough()) {
+    while (!is_all_means_close_enough() && m_round < kMaxRounds) {
 
       m_round++;
       for (int i = 0; i < m_k; ++i) {
@@ -64,8 +67,11 @@ public:
 
       m_last_means = m_means;
       for (int i = 0; i < m_k; ++i) {
+        if (m_clusters[i].empty()) {
+          continue;
+        }
         PointType p;
-        for (int j = 0; j < m_clusters[i].size(); ++j) {
+        for (size_t j = 0; j < m_clusters[i].size(); ++j) {
           p = p + PointTraitsType::point(m_clusters[i][j]);
         }
         p = p / m_clusters[i].size();
@@ -94,9 +100,12 @@ protected:
   }
 
   void assign(const PointIteratorType &p) {
+    if (m_means.empty()) {
+      return;
+    }
     DistanceType min = std::numeric_limits<DistanceType>::max();
-    int index;
-    for (int i = 0; i < m_means.size(); ++i) {
+    size_t index = 0;
+    for (size_t i = 0; i < m_means.size(); ++i) {
       auto d = euclidean<PointType, DistanceType>::distance_square(
           PointTraitsType::point(p), m_means[i]);
       if (d < min) {
