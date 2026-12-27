@@ -7,7 +7,7 @@ function(add_ypc_applet target)
   cmake_parse_arguments(ADD_YPC_APPLET "${options}"
       "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
-    if((NOT ADD_YPC_APPLET_CRYPTO STREQUAL "stdeth") AND (NOT APP_YPC_APPLET_CRYPTO STREQUAL "gmssl"))
+    if((NOT ADD_YPC_APPLET_CRYPTO STREQUAL "stdeth") AND (NOT ADD_YPC_APPLET_CRYPTO STREQUAL "gmssl"))
       message(FATAL_ERROR "add_ypc_applet can only use 'stdeth' or 'gmssl' for CRYPTO " )
     endif()
 

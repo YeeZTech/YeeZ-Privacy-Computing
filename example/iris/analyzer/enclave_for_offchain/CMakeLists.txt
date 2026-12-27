@@ -5,5 +5,10 @@ add_ypc_applet(iris_parser_for_offchain
   SRCS ${T_SRCS}
   )
 
-enclave_sign(iris_parser_for_offchain KEY enclave_private.pem
-  CONFIG enclave.config.xml)
+if(SGX_MODE STREQUAL "Debug")
+  enclave_sign(iris_parser_for_offchain KEY enclave_private.pem
+    CONFIG ${PROJECT_SOURCE_DIR}/example/iris/analyzer/enclave/enclave.config.debug.xml)
+else()
+  enclave_sign(iris_parser_for_offchain KEY enclave_private.pem
+    CONFIG enclave.config.xml)
+endif()

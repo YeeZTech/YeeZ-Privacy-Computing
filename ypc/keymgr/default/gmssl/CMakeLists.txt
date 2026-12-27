@@ -24,8 +24,13 @@ target_include_directories(keymgr_gmssl PUBLIC
 
 target_link_libraries(keymgr_gmssl PRIVATE stbox_channel_t stbox_crypto_t gmssl_ecc_t gmssl_t)
 
-enclave_sign(keymgr_gmssl KEY ${PROJECT_SOURCE_DIR}/ypc/keymgr/default/enclave/ekeymgr_private.pem
-  CONFIG ${PROJECT_SOURCE_DIR}/ypc/keymgr/default/enclave/ekeymgr.config.xml)
+if(SGX_MODE STREQUAL "Debug")
+  enclave_sign(keymgr_gmssl KEY ${PROJECT_SOURCE_DIR}/ypc/keymgr/default/enclave/ekeymgr_private.pem
+    CONFIG ${PROJECT_SOURCE_DIR}/ypc/keymgr/default/enclave/ekeymgr.config.debug.xml)
+else()
+  enclave_sign(keymgr_gmssl KEY ${PROJECT_SOURCE_DIR}/ypc/keymgr/default/enclave/ekeymgr_private.pem
+    CONFIG ${PROJECT_SOURCE_DIR}/ypc/keymgr/default/enclave/ekeymgr.config.xml)
+endif()
 
 install(FILES ${PROJECT_SOURCE_DIR}/lib/keymgr_gmssl.signed.so
   DESTINATION "${lib_install_dir}")
