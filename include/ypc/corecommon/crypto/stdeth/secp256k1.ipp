@@ -33,14 +33,9 @@ protected:
   secp256k1_context *m_ctx;
 };
 
-std::shared_ptr<secp256k1_context_i> context(nullptr);
-
 secp256k1_context *init_secp256k1_context() {
-  if (!context) {
-    context =
-        std::make_shared<secp256k1_context_i>();
-  }
-  return context->ctx();
+  static secp256k1_context_i instance;
+  return instance.ctx();
 }
 
 uint32_t secp256k1::generate_pkey_from_skey(const uint8_t *skey,

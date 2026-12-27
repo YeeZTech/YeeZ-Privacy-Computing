@@ -21,6 +21,7 @@
 #include <stdarg.h>
 #include <stdio.h> /* vsnprintf */
 #include <stdlib.h>
+#include <mutex>
 #include <string.h>
 #include <unordered_map>
 
@@ -35,6 +36,12 @@ extern "C" {
 using stx_status = stbox::stx_status;
 using scope_guard = stbox::scope_guard;
 using intel_sgx = stbox::crypto::intel_sgx;
+
+constexpr size_t kMaxPrivateKeyEntries = 4096;
+
+std::mutex g_dh_resp_mutex;
+std::mutex g_policy_mutex;
+std::mutex g_key_table_mutex;
 
 std::shared_ptr<stbox::dh_session_responder> dh_resp_session(nullptr);
 std::shared_ptr<ypc::nt<stbox::bytes>::access_list_package_t>
@@ -59,7 +66,10 @@ uint32_t set_access_control_policy(uint8_t *policy, uint32_t in_size) {
       LOG(ERROR) << "invalid access_list_type: " << tag;
       return stbox::stx_status::invalid_parameter;
     }
-    access_control_policy = parsed;
+    {
+      std::lock_guard<std::mutex> lock(g_policy_mutex);
+      access_control_policy = parsed;
+    }
   } catch (const stbox::st_error &e) {
     LOG(ERROR) << "st_error when set_access_control_policy: " << e.what();
     return static_cast<uint32_t>(e.status());
@@ -80,13 +90,19 @@ stbox::stx_status verify_peer_enclave_trust(
     return stbox::stx_status::invalid_parameter_error;
   }
 
-  if (!ypc::is_certified_signer(peer_enclave_identity, access_control_policy)) {
+  std::shared_ptr<ypc::nt<stbox::bytes>::access_list_package_t> policy_snapshot;
+  {
+    std::lock_guard<std::mutex> lock(g_policy_mutex);
+    policy_snapshot = access_control_policy;
+  }
+  if (!ypc::is_certified_signer(peer_enclave_identity, policy_snapshot)) {
     return stbox::stx_status::enclave_trust_error;
   }
   return stbox::stx_status::success;
 }
 
 std::shared_ptr<stbox::dh_session_responder> get_dh_resp_session() {
+  std::lock_guard<std::mutex> lock(g_dh_resp_mutex);
   if (dh_resp_session == nullptr) {
     dh_resp_session = std::make_shared<stbox::dh_session_responder>();
     dh_resp_session->set_verify_peer(verify_peer_enclave_trust);
@@ -234,35 +250,39 @@ uint32_t forward_private_key(const uint8_t *encrypted_private_key,
     return se_ret;
   }
 
-  uint32_t msg_key_size = forward_pub_key.size() + ehash_size;
-
-  stbox::bytes str_msg_key(msg_key_size);
-  memcpy((uint8_t *)str_msg_key.data(), forward_pub_key.data(),
-         forward_pub_key.size());
-  memcpy((uint8_t *)str_msg_key.data() + forward_pub_key.size(), ehash,
-         ehash_size);
-  if (private_key_table.find(str_msg_key) != private_key_table.end()) {
-    LOG(WARNING) << "key already exist";
-    return se_ret;
-  }
-
   stbox::bytes all =
       stbox::bytes(epublic_key, epkey_size) + stbox::bytes(ehash, ehash_size);
 
   se_ret = (sgx_status_t)ecc::verify_signature(all.data(), all.size(), sig,
                                                sig_size, forward_pub_key.data(),
                                                forward_pub_key.size());
-  if (se_ret) {
+  if (se_ret != 0) {
     LOG(ERROR) << "Invalid signature, data: " << all
                << ", sig: " << stbox::bytes(sig, sig_size)
                << ", public key: " << forward_pub_key;
     return se_ret;
   }
 
-  private_key_info_t pki;
-  pki.set<shu_skey_nt, dian_pkey_nt>(forward_skey,
-                                     stbox::bytes(epublic_key, epkey_size));
-  private_key_table.insert(std::make_pair(str_msg_key, pki));
+  const size_t msg_key_size = forward_pub_key.size() + ehash_size;
+  stbox::bytes str_msg_key(msg_key_size);
+  memcpy(str_msg_key.data(), forward_pub_key.data(), forward_pub_key.size());
+  memcpy(str_msg_key.data() + forward_pub_key.size(), ehash, ehash_size);
+
+  {
+    std::lock_guard<std::mutex> lock(g_key_table_mutex);
+    if (private_key_table.find(str_msg_key) != private_key_table.end()) {
+      LOG(WARNING) << "key already exist";
+      return se_ret;
+    }
+    if (private_key_table.size() >= kMaxPrivateKeyEntries) {
+      LOG(ERROR) << "private_key_table reached capacity limit";
+      return stbox::stx_status::error_out_of_memory;
+    }
+    private_key_info_t pki;
+    pki.set<shu_skey_nt, dian_pkey_nt>(forward_skey,
+                                       stbox::bytes(epublic_key, epkey_size));
+    private_key_table.insert(std::make_pair(str_msg_key, pki));
+  }
   LOG(INFO) << "forward private key succ!";
 
   return se_ret;
@@ -295,21 +315,24 @@ stbox::bytes handle_pkg(const uint8_t *data, size_t data_len,
         memcpy(&str_msg_key[pkey.size()], &context->peer_identity().mr_enclave,
                sizeof(sgx_measurement_t));
 
-        auto iter = private_key_table.find(str_msg_key);
-        if (iter != private_key_table.end()) {
-          ret = iter->second.get<shu_skey_nt>() +
-                iter->second.get<dian_pkey_nt>();
-          return;
-        }
-        LOG(INFO) << "Peer enclave not in key table, try to use enclave "
-                  << any_enclave_hash;
+        {
+          std::lock_guard<std::mutex> lock(g_key_table_mutex);
+          auto iter = private_key_table.find(str_msg_key);
+          if (iter != private_key_table.end()) {
+            ret = iter->second.get<shu_skey_nt>() +
+                  iter->second.get<dian_pkey_nt>();
+            return;
+          }
+          LOG(INFO) << "Peer enclave not in key table, try to use enclave "
+                    << any_enclave_hash;
 
-        str_msg_key = pkey + any_enclave_hash;
-        iter = private_key_table.find(str_msg_key);
-        if (iter != private_key_table.end()) {
-          ret = iter->second.get<shu_skey_nt>() +
-                iter->second.get<dian_pkey_nt>();
-          return;
+          str_msg_key = pkey + any_enclave_hash;
+          iter = private_key_table.find(str_msg_key);
+          if (iter != private_key_table.end()) {
+            ret = iter->second.get<shu_skey_nt>() +
+                  iter->second.get<dian_pkey_nt>();
+            return;
+          }
         }
         LOG(INFO) << "try to find " << str_msg_key << " failed";
         LOG(ERROR)

@@ -6,6 +6,7 @@
 #include "ypc/stbox/tsgx/util.h"
 #include "ypc/version.h"
 #include <exception>
+#include <mutex>
 
 #define YPC_ECALL_CATCH_STATUS(fn_name)                                        \
   catch (const stbox::st_error &e) {                                           \
@@ -22,8 +23,10 @@
   }
 
 #define COMMON_PARSER_IMPL(pw)                                                 \
+  static std::mutex g_ypc_parser_ecall_mutex;                                  \
   uint32_t begin_parse_data_item() {                                           \
     try {                                                                      \
+      std::lock_guard<std::mutex> lock(g_ypc_parser_ecall_mutex);              \
       stbox::bytes hash(get_enclave_hash_size());                              \
       uint32_t ret = get_enclave_hash(hash.data(), hash.size());               \
       if (ret != SGX_SUCCESS) {                                                \
@@ -36,6 +39,7 @@
   }                                                                            \
   uint32_t end_parse_data_item() {                                             \
     try {                                                                      \
+      std::lock_guard<std::mutex> lock(g_ypc_parser_ecall_mutex);              \
       return pw.end_parse_data_item();                                         \
     }                                                                          \
     YPC_ECALL_CATCH_STATUS("end_parse_data_item")                              \
@@ -57,6 +61,7 @@
                                                                                \
   uint32_t get_analyze_result_size() {                                         \
     try {                                                                      \
+      std::lock_guard<std::mutex> lock(g_ypc_parser_ecall_mutex);              \
       return pw.get_analyze_result_size();                                     \
     } catch (const std::exception &e) {                                        \
       LOG(ERROR) << "get_analyze_result_size got exception: " << e.what();     \
@@ -68,12 +73,14 @@
   }                                                                            \
   uint32_t get_analyze_result(uint8_t *res, uint32_t res_size) {               \
     try {                                                                      \
+      std::lock_guard<std::mutex> lock(g_ypc_parser_ecall_mutex);              \
       return pw.get_analyze_result(res, res_size);                             \
     }                                                                          \
     YPC_ECALL_CATCH_STATUS("get_analyze_result")                               \
   }                                                                            \
   uint32_t init_data_source(const uint8_t *data_source_info, uint32_t len) {   \
     try {                                                                      \
+      std::lock_guard<std::mutex> lock(g_ypc_parser_ecall_mutex);              \
       return call_init_data_source_helper<decltype(pw)>::call(                 \
           pw, data_source_info, len);                                          \
     }                                                                          \
@@ -81,6 +88,7 @@
   }                                                                            \
   uint32_t init_model(const uint8_t *model, uint32_t len) {                    \
     try {                                                                      \
+      std::lock_guard<std::mutex> lock(g_ypc_parser_ecall_mutex);              \
       return call_init_model_helper<decltype(pw)>::call(pw, model, len);       \
     }                                                                          \
     YPC_ECALL_CATCH_STATUS("init_model")                                       \
@@ -100,6 +108,7 @@
   COMMON_PARSER_IMPL(pw)                                                       \
   uint32_t parse_data_item(const uint8_t *input_param, uint32_t len) {         \
     try {                                                                      \
+      std::lock_guard<std::mutex> lock(g_ypc_parser_ecall_mutex);              \
       return pw.parse_data_item(input_param, len);                             \
     }                                                                          \
     YPC_ECALL_CATCH_STATUS("parse_data_item")                                  \
