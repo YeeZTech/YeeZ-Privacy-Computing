@@ -1,4 +1,6 @@
 #include "ypc/stbox/exception.h"
+#include "ypc/stbox/scope_guard.h"
+#include <cstring>
 #include <exception>
 
 #define ECC_ECALL_CATCH(fn_name)                                               \
@@ -45,6 +47,11 @@ uint32_t generate_ecc_key_pair(uint8_t *public_key, uint32_t pkey_size,
   sgx_status_t se_ret;
 
   stbox::bytes skey;
+  stbox::scope_guard _wipe_skey([&skey]() {
+    if (!skey.empty()) {
+      memset_s(skey.data(), skey.size(), 0, skey.size());
+    }
+  });
 
   se_ret = (sgx_status_t)ecc::gen_private_key(skey);
   if (se_ret) {
@@ -78,6 +85,11 @@ uint32_t generate_ecc_pkey_from_sealed_skey(uint8_t *sealed_key,
     return stbox::stx_status::ecc_invalid_pkey_size;
   }
   stbox::bytes skey(ecc::get_private_key_size());
+  stbox::scope_guard _wipe_skey([&skey]() {
+    if (!skey.empty()) {
+      memset_s(skey.data(), skey.size(), 0, skey.size());
+    }
+  });
   auto se_ret =
       sealer::unseal_data(sealed_key, sealed_size, skey.data(), skey.size());
   if (se_ret) {
@@ -96,6 +108,16 @@ uint32_t generate_ecc_pkey_from_sealed_skey(uint8_t *sealed_key,
 uint32_t sign_message(uint8_t *sealed_private_key, uint32_t sealed_size,
                       uint8_t *data, uint32_t data_size, uint8_t *sig,
                       uint32_t sig_size) {
+#ifndef YPC_ENABLE_UNSAFE_ECC_ORACLE
+  (void)sealed_private_key;
+  (void)sealed_size;
+  (void)data;
+  (void)data_size;
+  (void)sig;
+  (void)sig_size;
+  LOG(ERROR) << "sign_message ECALL is disabled to protect sealed keys (H-4)";
+  return static_cast<uint32_t>(stbox::stx_status::invalid_request_type_error);
+#else
   try {
   if (sealed_private_key == NULL || sig == NULL ||
       (data_size > 0 && data == NULL)) {
@@ -107,6 +129,11 @@ uint32_t sign_message(uint8_t *sealed_private_key, uint32_t sealed_size,
     return stbox::stx_status::out_buffer_length_error;
   }
   stbox::bytes skey(ecc::get_private_key_size());
+  stbox::scope_guard _wipe_skey([&skey]() {
+    if (!skey.empty()) {
+      memset_s(skey.data(), skey.size(), 0, skey.size());
+    }
+  });
   auto se_ret = sealer::unseal_data(sealed_private_key, sealed_size,
                                     skey.data(), skey.size());
   if (se_ret) {
@@ -117,6 +144,7 @@ uint32_t sign_message(uint8_t *sealed_private_key, uint32_t sealed_size,
                            sig_size);
   }
   ECC_ECALL_CATCH("sign_message")
+#endif
 }
 
 uint32_t verify_signature(uint8_t *data, uint32_t data_size, uint8_t *sig,
@@ -173,12 +201,27 @@ uint32_t get_decrypted_message_size(uint32_t cipher_size) {
 uint32_t decrypt_message(uint8_t *sealed_private_key, uint32_t sealed_size,
                          uint8_t *cipher, uint32_t cipher_size, uint8_t *data,
                          uint32_t data_size) {
+#ifndef YPC_ENABLE_UNSAFE_ECC_ORACLE
+  (void)sealed_private_key;
+  (void)sealed_size;
+  (void)cipher;
+  (void)cipher_size;
+  (void)data;
+  (void)data_size;
+  LOG(ERROR) << "decrypt_message ECALL is disabled to protect sealed keys (H-4)";
+  return static_cast<uint32_t>(stbox::stx_status::invalid_request_type_error);
+#else
   try {
   if (sealed_private_key == NULL || cipher == NULL ||
       (data_size > 0 && data == NULL)) {
     return stbox::stx_status::invalid_parameter;
   }
   stbox::bytes skey(ecc::get_private_key_size());
+  stbox::scope_guard _wipe_skey([&skey]() {
+    if (!skey.empty()) {
+      memset_s(skey.data(), skey.size(), 0, skey.size());
+    }
+  });
   auto se_ret = sealer::unseal_data(sealed_private_key, sealed_size,
                                     skey.data(), skey.size());
   if (se_ret) {
@@ -192,4 +235,5 @@ uint32_t decrypt_message(uint8_t *sealed_private_key, uint32_t sealed_size,
   return se_ret;
   }
   ECC_ECALL_CATCH("decrypt_message")
+#endif
 }

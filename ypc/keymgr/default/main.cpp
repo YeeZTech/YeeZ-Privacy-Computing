@@ -177,36 +177,20 @@ void list_keys(const std::string &key_dir,
       char *dt = ctime((time_t *)&s);
       std::cout << '\t' << "create at: " << dt;
 
-      { // testing aviability
+      { // internal enclave self-check without exposing decrypt oracle (H-4)
         ypc::bytes encrypt_pkey = key.get<ntt::pkey>();
-        ypc::bytes b_msg("hello world");
-        ypc::bref cipher;
-        uint32_t ret =
-            ptr->encrypt_message(encrypt_pkey.data(), encrypt_pkey.size(),
-                                 b_msg.data(), b_msg.size(), cipher);
-        if (ret == 0U) {
-          std::cout << "\t[\033[1;32m"
-                    << "Check encrypt success"
-                    << "\033[0m"
-                    << "]" << std::endl;
-        } else {
-          std::cout << "\t[\033[1;31m"
-                    << "Check encrypt failed: " << stbox::status_string(ret)
-                    << "\033[0m"
-                    << "]" << std::endl;
-        }
         ypc::bytes sealed_skey = key.get<ntt::sealed_skey>();
-        ypc::bref raw_msg;
-        ret = ptr->decrypt_message(sealed_skey.data(), sealed_skey.size(),
-                                   cipher.data(), cipher.size(), raw_msg);
+        uint32_t ret = ptr->check_key_pair_valid(
+            sealed_skey.data(), sealed_skey.size(), encrypt_pkey.data(),
+            encrypt_pkey.size());
         if (ret == 0U) {
           std::cout << "\t[\033[1;32m"
-                    << "Check decrypt success"
+                    << "Check key pair valid"
                     << "\033[0m"
                     << "]" << std::endl;
         } else {
           std::cout << "\t[\033[1;31m"
-                    << "Check decrypt failed: " << stbox::status_string(ret)
+                    << "Check key pair failed: " << stbox::status_string(ret)
                     << "\033[0m"
                     << "]" << std::endl;
         }
@@ -299,9 +283,13 @@ void decrypt_message(const boost::program_options::variables_map &vm,
       ypc::hex_bytes(vm["decrypt.private-key"].as<std::string>())
           .as<ypc::bytes>();
   ypc::bref msg;
-  ptr->decrypt_message(decrypt_skey.data(), decrypt_skey.size(),
-                       b_cipher.data(), b_cipher.size(), msg);
-  std::cout << "Decrypt cipher \"" << b_cipher << "\", messsage output: "
+  uint32_t ret = ptr->decrypt_message(decrypt_skey.data(), decrypt_skey.size(),
+                                      b_cipher.data(), b_cipher.size(), msg);
+  if (ret != 0U) {
+    std::cerr << "Decrypt failed: " << stbox::status_string(ret) << std::endl;
+    exit(-1);
+  }
+  std::cout << "Decrypt cipher \"" << b_cipher << "\", message output: "
             << std::string((const char *)msg.data(), msg.size());
 }
 
@@ -322,8 +310,12 @@ void sign_message(const boost::program_options::variables_map &vm,
     b_msg = ypc::bytes(msg.c_str());
   }
   ypc::bref sig;
-  ptr->sign_message(sign_skey.data(), sign_skey.size(), b_msg.data(),
-                    b_msg.size(), sig);
+  uint32_t ret = ptr->sign_message(sign_skey.data(), sign_skey.size(),
+                                   b_msg.data(), b_msg.size(), sig);
+  if (ret != 0U) {
+    std::cerr << "Sign failed: " << stbox::status_string(ret) << std::endl;
+    exit(-1);
+  }
   std::cout << "Sign message \"" << msg
             << "\", signature output: " << ypc::bytes(sig.data(), sig.size());
 }

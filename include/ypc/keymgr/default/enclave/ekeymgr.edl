@@ -28,6 +28,11 @@ enclave {
                                            uint32_t pkey_size,
                                            [out]sgx_report_t* p_report);
 
+    public uint32_t check_key_pair_valid([in, size=sealed_size] const uint8_t * sealed_private_key,
+                                         uint32_t sealed_size,
+                                         [in, size=pkey_size] const uint8_t * public_key,
+                                         uint32_t pkey_size);
+
     };
 
     untrusted {

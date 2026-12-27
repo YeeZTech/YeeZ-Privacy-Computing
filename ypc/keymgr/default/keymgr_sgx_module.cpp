@@ -147,4 +147,11 @@ keymgr_sgx_module::create_report_for_pkey(const sgx_target_info_t *p_qe3_target,
   return ecall<uint32_t>(::create_report_for_pkey, p_qe3_target, pkey.data(),
                          pkey.size(), p_report);
 }
+
+uint32_t keymgr_sgx_module::check_key_pair_valid(
+    const uint8_t *sealed_private_key, uint32_t sealed_size,
+    const uint8_t *public_key, uint32_t pkey_size) {
+  return ecall<uint32_t>(::check_key_pair_valid, sealed_private_key,
+                         sealed_size, public_key, pkey_size);
+}
 } // namespace ypc

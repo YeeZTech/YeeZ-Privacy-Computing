@@ -1,6 +1,7 @@
 #include "ekeymgr_t.h" /* print_string */
 #include "ypc/common/access_policy.h"
 #include "ypc/common/crypto_prefix.h"
+#include "ypc/common/signature_domain.h"
 #include "ypc/core_t/ecommon/signer_verify.h"
 #include "ypc/keymgr/default/enclave/common.h"
 #include "ypc/stbox/ebyte.h"
@@ -83,6 +84,13 @@ uint32_t set_access_control_policy(uint8_t *policy, uint32_t in_size) {
   return stbox::stx_status::success;
 }
 
+#ifndef YPC_EXPECTED_APPLET_PROD_ID
+#define YPC_EXPECTED_APPLET_PROD_ID 2
+#endif
+#ifndef YPC_MIN_APPLET_ISVSVN
+#define YPC_MIN_APPLET_ISVSVN YPC_MIN_PEER_ISVSVN
+#endif
+
 stbox::stx_status verify_peer_enclave_trust(
     sgx_dh_session_enclave_identity_t *peer_enclave_identity) {
   if (peer_enclave_identity == nullptr) {
@@ -95,7 +103,31 @@ stbox::stx_status verify_peer_enclave_trust(
     std::lock_guard<std::mutex> lock(g_policy_mutex);
     policy_snapshot = access_control_policy;
   }
-  if (!ypc::is_certified_signer(peer_enclave_identity, policy_snapshot)) {
+#ifdef YPC_TRUSTED_APPLET_MRSIGNER
+  if (!policy_snapshot) {
+    using ntt_local = ypc::nt<stbox::bytes>;
+    stbox::hex_bytes hex_signer(YPC_TRUSTED_APPLET_MRSIGNER);
+    stbox::bytes trusted_signer = hex_signer.as<stbox::bytes>();
+    if (trusted_signer.size() != sizeof(sgx_measurement_t)) {
+      LOG(ERROR) << "invalid YPC_TRUSTED_APPLET_MRSIGNER length";
+      return stbox::stx_status::enclave_trust_error;
+    }
+    auto default_policy = std::make_shared<ntt_local::access_list_package_t>();
+    default_policy->set<ntt_local::access_list_type>(
+        ypc::utc::access_policy_whitelist);
+    ntt_local::access_item_t item;
+    item.set<ntt_local::access_data_type>(ypc::utc::access_policy_signer);
+    item.set<ntt_local::data>(trusted_signer);
+    std::vector<ntt_local::access_item_t> list;
+    list.push_back(item);
+    default_policy->set<ntt_local::access_list>(list);
+    policy_snapshot = default_policy;
+  }
+#endif
+  constexpr int32_t kExpectedProdId = YPC_EXPECTED_APPLET_PROD_ID;
+  constexpr auto kMinIsvSvn = static_cast<uint16_t>(YPC_MIN_APPLET_ISVSVN);
+  if (!ypc::is_certified_signer(peer_enclave_identity, policy_snapshot,
+                                kExpectedProdId, kMinIsvSvn)) {
     return stbox::stx_status::enclave_trust_error;
   }
   return stbox::stx_status::success;
@@ -219,12 +251,24 @@ uint32_t forward_private_key(const uint8_t *encrypted_private_key,
                              uint32_t sig_size) {
   try {
   if (encrypted_private_key == nullptr || epublic_key == nullptr ||
-      ehash == nullptr || sig == nullptr) {
+      ehash == nullptr || sig == nullptr || cipher_size == 0 ||
+      epkey_size == 0 || ehash_size != sizeof(sgx_measurement_t) ||
+      sig_size == 0) {
     return stbox::stx_status::invalid_parameter;
   }
   uint32_t se_ret = SGX_SUCCESS;
 
   stbox::bytes skey;
+  stbox::bytes forward_skey;
+  stbox::scope_guard _wipe_keys([&skey, &forward_skey]() {
+    if (!skey.empty()) {
+      memset_s(skey.data(), skey.size(), 0, skey.size());
+    }
+    if (!forward_skey.empty()) {
+      memset_s(forward_skey.data(), forward_skey.size(), 0, forward_skey.size());
+    }
+  });
+
   se_ret = load_and_check_key_pair(epublic_key, epkey_size, skey);
   if (se_ret) {
     return se_ret;
@@ -232,7 +276,7 @@ uint32_t forward_private_key(const uint8_t *encrypted_private_key,
 
   uint32_t decrypted_size =
       ecc::get_decrypt_message_size_with_prefix(cipher_size);
-  stbox::bytes forward_skey(decrypted_size);
+  forward_skey = stbox::bytes(decrypted_size);
   se_ret = (sgx_status_t)ecc::decrypt_message_with_prefix(
       skey.data(), skey.size(), encrypted_private_key, cipher_size,
       forward_skey.data(), decrypted_size, ::ypc::utc::crypto_prefix_forward);
@@ -250,16 +294,29 @@ uint32_t forward_private_key(const uint8_t *encrypted_private_key,
     return se_ret;
   }
 
+#ifdef YPC_SIGNATURE_PROTOCOL_V2
+  stbox::bytes cipher_hash;
+  se_ret = ecc::hash_256(stbox::bytes(encrypted_private_key, cipher_size),
+                         cipher_hash);
+  if (se_ret != 0) {
+    LOG(ERROR) << "hash_256 for forward ciphertext failed: "
+               << stbox::status_string(se_ret);
+    return se_ret;
+  }
+  stbox::bytes all = ypc::utc::domain_message<stbox::bytes>(
+      ypc::utc::kDomainForwardV2,
+      {stbox::bytes(epublic_key, epkey_size), stbox::bytes(ehash, ehash_size),
+       cipher_hash});
+#else
   stbox::bytes all =
       stbox::bytes(epublic_key, epkey_size) + stbox::bytes(ehash, ehash_size);
+#endif
 
   se_ret = (sgx_status_t)ecc::verify_signature(all.data(), all.size(), sig,
                                                sig_size, forward_pub_key.data(),
                                                forward_pub_key.size());
   if (se_ret != 0) {
-    LOG(ERROR) << "Invalid signature, data: " << all
-               << ", sig: " << stbox::bytes(sig, sig_size)
-               << ", public key: " << forward_pub_key;
+    LOG(ERROR) << "Invalid forward signature: " << stbox::status_string(se_ret);
     return se_ret;
   }
 
@@ -389,6 +446,11 @@ uint32_t create_report_for_pkey(const sgx_target_info_t *p_qe3_target,
       return SGX_ERROR_INVALID_PARAMETER;
     }
     stbox::bytes skey;
+    stbox::scope_guard _wipe_skey([&skey]() {
+      if (!skey.empty()) {
+        memset_s(skey.data(), skey.size(), 0, skey.size());
+      }
+    });
     auto se_ret = load_and_check_key_pair(pkey, pkey_size, skey);
     if (se_ret != 0) {
       LOG(ERROR) << "load and check key pair error: " << se_ret;
@@ -417,6 +479,71 @@ uint32_t create_report_for_pkey(const sgx_target_info_t *p_qe3_target,
     return static_cast<uint32_t>(stx_status::error_unexpected);
   } catch (...) {
     LOG(ERROR) << "create_report_for_pkey get unknown exception";
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  }
+}
+
+uint32_t check_key_pair_valid(const uint8_t *sealed_private_key,
+                              uint32_t sealed_size, const uint8_t *public_key,
+                              uint32_t pkey_size) {
+  try {
+    if (sealed_private_key == nullptr || public_key == nullptr) {
+      return stbox::stx_status::invalid_parameter;
+    }
+    if (pkey_size != ecc::get_public_key_size()) {
+      return stbox::stx_status::ecc_invalid_pkey_size;
+    }
+    const uint32_t expected_sealed = stbox::crypto::device_sealer<
+        stbox::crypto::intel_sgx>::get_sealed_data_size(ecc::get_private_key_size());
+    if (sealed_size < expected_sealed) {
+      return stbox::stx_status::invalid_parameter;
+    }
+    stbox::bytes skey(ecc::get_private_key_size());
+    stbox::scope_guard _wipe_skey([&skey]() {
+      if (!skey.empty()) {
+        memset_s(skey.data(), skey.size(), 0, skey.size());
+      }
+    });
+    uint32_t ret =
+        stbox::crypto::raw_device_sealer<stbox::crypto::intel_sgx>::unseal_data(
+            sealed_private_key, sealed_size, skey.data(), skey.size());
+    if (ret != 0U) {
+      return ret;
+    }
+    stbox::bytes derived_pkey;
+    ret = ecc::generate_pkey_from_skey(skey, derived_pkey);
+    if (ret != 0U) {
+      return ret;
+    }
+    if (derived_pkey.size() != pkey_size ||
+        memcmp(derived_pkey.data(), public_key, pkey_size) != 0) {
+      return stbox::stx_status::kmgr_pkey_skey_mismatch;
+    }
+    const stbox::bytes probe("ypc-keymgr-self-check");
+    stbox::bytes cipher;
+    ret = ecc::encrypt_message_with_prefix(
+        derived_pkey, probe, ::ypc::utc::crypto_prefix_arbitrary, cipher);
+    if (ret != 0U) {
+      return ret;
+    }
+    stbox::bytes decrypted;
+    ret = ecc::decrypt_message_with_prefix(
+        skey, cipher, decrypted, ::ypc::utc::crypto_prefix_arbitrary);
+    if (ret != 0U) {
+      return ret;
+    }
+    if (decrypted != probe) {
+      return stbox::stx_status::error_unexpected;
+    }
+    return stbox::stx_status::success;
+  } catch (const stbox::st_error &e) {
+    LOG(ERROR) << "check_key_pair_valid get st_error " << e.what();
+    return static_cast<uint32_t>(e.status());
+  } catch (const std::exception &e) {
+    LOG(ERROR) << "check_key_pair_valid get exception " << e.what();
+    return static_cast<uint32_t>(stx_status::error_unexpected);
+  } catch (...) {
+    LOG(ERROR) << "check_key_pair_valid get unknown exception";
     return static_cast<uint32_t>(stx_status::error_unexpected);
   }
 }

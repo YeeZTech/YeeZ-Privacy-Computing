@@ -65,5 +65,9 @@ public:
   uint32_t create_report_for_pkey(const sgx_target_info_t *p_qe3_target,
                                   const stbox::bytes &pkey,
                                   sgx_report_t *p_report);
+
+  uint32_t check_key_pair_valid(const uint8_t *sealed_private_key,
+                                uint32_t sealed_size,
+                                const uint8_t *public_key, uint32_t pkey_size);
 };
 } // namespace ypc
