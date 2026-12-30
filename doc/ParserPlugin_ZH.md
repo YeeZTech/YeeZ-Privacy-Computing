@@ -126,7 +126,7 @@ fid_register_published_enclave(txt_evaluate_parser fidelius.eparser.v1 "${standa
 
 1. **目录权限检查**：`fid_analyzer` 会拒绝对 group/other 可写的注册表目录或片段。`GenerateFidParserRegistry.cmake` 写入时会设好 `0755`/`0644`；如果手工调整过目录，记得 `chmod go-w`。
 2. **离线/构建期注册表签名（`.json.sig`）**：
-   为防止高权限文件系统篡改注册表片段，仓库提供了 `tools/sign_parser_registry.sh`（支持 ECDSA P-256 / RSA + SHA-256 分离签名 `<fragment>.json.sig`）：
+   为防止高权限文件系统篡改注册表片段，仓库提供了 `tools/sign_parser_registry.sh`（支持 ECDSA P-256 / RSA + SHA-256 与 Ed25519 / Ed448 分离签名 `<fragment>.json.sig`，并拒绝符号链接与空目录；`genkey` 第 4 参数可选 `ecdsa` 或 `ed25519`）：
    ```bash
    # 1. 生成注册表签名密钥对（私钥离线妥善保存，公钥下发至运行环境）
    ./tools/sign_parser_registry.sh genkey /secure/registry_sign.key /secure/registry_sign.pub
@@ -137,7 +137,7 @@ fid_register_published_enclave(txt_evaluate_parser fidelius.eparser.v1 "${standa
    # 3. 验证签名完整性
    ./tools/sign_parser_registry.sh verify /secure/registry_sign.pub <prefix>/share/fidelius/parser-registry.d
    ```
-   也可以在 CMake 构建期或执行 `RegisterPublishedParserEnclaves.cmake` 时直接传入 `-DFID_REGISTRY_SIGN_KEY=/secure/registry_sign.key`，自动同步生成 `.json.sig`。
+   也可以在 CMake 构建期或执行 `RegisterPublishedParserEnclaves.cmake` 时直接传入 `-DFID_REGISTRY_SIGN_KEY=/secure/registry_sign.key`，自动同步生成 `.json.sig`，`cmake --install` 会自动一并安装对应 `.json.sig` 签名文件。
 3. **运行时强制验签**：
    - 命令行指定受信任公钥：
      ```bash
@@ -145,7 +145,7 @@ fid_register_published_enclave(txt_evaluate_parser fidelius.eparser.v1 "${standa
      ```
    - 或在构建 `fid_analyzer` 时通过 `-DFID_REGISTRY_TRUSTED_PUBKEY_FILE=/etc/fidelius/registry_sign.pub` 固化默认信任公钥。
    - 一旦配置了信任公钥，所有加载的 `*.module.json` 和 `*.enclave.json` 都必须附带有效 `.sig` 文件，缺签或篡改将被拒绝；未配置公钥时保持平滑回退兼容。
-4. **附加测试注册表目录**：运行时可以用 `--parser-registry-dir` 追加额外的片段目录，便于在不安装的情况下用构建树里的 `<build>/fidelius/parser-registry.d` 做测试。
+4. **附加或隔离测试注册表目录**：运行时可以用 `--parser-registry-dir` 追加额外的片段目录，便于在不安装的情况下用构建树里的 `<build>/fidelius/parser-registry.d` 做测试；若宿主机系统默认目录已安装同名模块，可配合 `--no-default-parser-registry` 仅加载显式指定的测试目录以避免 `duplicate module_id` 冲突。
 
 ### 参考
 

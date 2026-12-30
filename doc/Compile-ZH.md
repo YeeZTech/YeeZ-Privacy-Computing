@@ -3,7 +3,7 @@
 注意：本文内容仅适合 Fidelius 的开发者，如果您只是需要使用 Fidelius 或基于 Fidelius 进行开发，请直接安装二进制文件或参考 [Release_ZH.md](./Release_ZH.md)！
 
 ## 简介
-Fidelius 的构建系统使用 CMake（>= 3.12），根目录提供便捷脚本 `build.sh`。
+Fidelius 的构建系统使用 CMake（>= 3.15），根目录提供便捷脚本 `build.sh`。
 
 ## 获取源代码
 
@@ -87,6 +87,10 @@ cmake --install build/release
 - `YPC_TRUSTED_KEYMGR_MRSIGNER` / `YPC_TRUSTED_APPLET_MRSIGNER`：`Release` 两步离线双私钥签名时分别指定受信任的 64 位十六进制 `MRSIGNER`。
 - `YPC_SGX_LVI_MITIGATION`：默认 `AUTO`（检测到支持 `-mlfence-after-load=yes` 的 binutils 时自动开启 `LOAD` 缓解，可选 `LOAD`/`CF`/`OFF`）。
 - `FID_REGISTRY_SIGN_KEY` / `FID_REGISTRY_TRUSTED_PUBKEY_FILE`：构建期自动签名解析器注册表片段，以及固化 `fid_analyzer` 默认验签公钥（详见 [ParserPlugin_ZH.md](./ParserPlugin_ZH.md)）。
+- `YPC_BUILD_TESTS`：`Debug` 模式默认 `ON`，非 `Debug` 模式默认 `OFF`，可按需在任意构建模式下启用单元测试。
+- `YPC_ENABLE_CLANG_TIDY`：默认 `ON`，控制宿主机 C++ 目标编译期 `clang-tidy` 静态检查。
+
+> **注意（共享输出目录）**：`Debug` 与 `PreRelease`/`Release` 默认共用源码根目录下的 `lib/` 和 `bin/` 输出目录。在同一仓库切换构建模式前，建议先清理旧产物（`rm -f lib/lib*.a lib/lib*.so* lib/*.signed.so`），避免仿真与硬件 Enclave 或静态库混链。
 
 ## 测试
 
@@ -127,7 +131,7 @@ cmake --build ./build/debug --target Experimental
 ```bash
 cd ./build/debug && cpack -G "DEB;7Z;ZIP"
 ```
-生产 Debian 打包可使用脚本 [tools/build_deb.sh](../tools/build_deb.sh)（支持 `--prepare-signing` / `--signing-dir` 两步离线签名）。
+生产 Debian 打包可使用脚本 [tools/build_deb.sh](../tools/build_deb.sh)（支持 `--keymgr-sign-key` / `--applet-sign-key` 分离私钥以及 `--prepare-signing` / `--signing-dir` 两步离线签名）。
 
 ## FAQ
 

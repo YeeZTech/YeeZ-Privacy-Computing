@@ -115,6 +115,12 @@ cmake --install build/prerelease
 ```
 
 > **兼容性提示**：新版本 `keymgr` 默认配置为 `ProdID=0, ISVSVN=1`。只要 `YPC_KEYMGR_SIGN_KEY` 使用原 `keymgr` 签名私钥（保持相同 `MRSIGNER`），即可直接兼容并解封历史 `ISVSVN=0` 密封的密钥；业务 Applet 默认配置为 `ProdID=2, ISVSVN=1`，并在构建时自动完成双 `MRSIGNER` 互信配置。
+>
+> **信任策略与算法说明**：
+> - **KeyMgr 强制签名者基线**：`YPC_TRUSTED_APPLET_MRSIGNER` 作为强制信任基线编译进 `keymgr`；运行时通过 `set_access_control_policy` 下发的白名单/黑名单仅在此基线内做**交集收紧**，无法放宽至未授权签名者。
+> - **国密（GMSSL）合规说明**：SM4-GCM 采用标准右移 GHASH 乘法与 `inc32` 计数器（符合 RFC 8998 / GB/T 36624 / NIST SP 800-38D）；SM2 签名支持含用户标识 `ZA` 的 GB/T 32918.2 规范（64 字节裸 `r||s` 编码）；`keymgr`（stdeth）与 `keymgr_gmssl` 使用独立 SGX 密封 AAD 隔离密钥。
+> - **Gas 计量字段**：`m_cost_gas` 当前为保留字段，结果签名中固定为 `0`。
+> - **切换构建模式**：`Debug` 与 `PreRelease`/`Release` 共用源码目录下 `lib/` 与 `bin/`，切换模式前请先清理旧库与 `.signed.so`（`rm -f lib/lib*.a lib/lib*.so* lib/*.signed.so`）。
 
 #### 场景 C：Release 生产两步离线签名（构建机零私钥）
 适用于生产发布环境，私钥仅保存在离线签名机/HSM 中，构建机只接触公钥及待签哈希：
@@ -163,6 +169,8 @@ cmake --install build/release
 | `YPC_TRUSTED_APPLET_MRSIGNER` | 自动推导 | Release 离线双私钥签名时指定的受信任 `applet` 64 位十六进制 `MRSIGNER` |
 | `YPC_SIGNATURE_PROTOCOL_V2` | `ON` | 域分离 v2 签名协议（绑定 `model_hash`）；设为 `OFF` 可回退 v1 兼容模式 |
 | `YPC_SGX_LVI_MITIGATION` | `AUTO` | Intel SGX LVI（CVE-2020-0551）缓解级别：`AUTO` / `LOAD` / `CF` / `OFF` |
+| `YPC_BUILD_TESTS` | Debug=`ON` / 其余=`OFF` | 是否编译单元测试（含 `gtest_keymgr`、`gtest_core`、`gtest_registry` 等） |
+| `YPC_ENABLE_CLANG_TIDY` | `ON` | 宿主机 C++ 目标编译期是否启用 `clang-tidy` 静态检查 |
 
 
 运行 Fidelius

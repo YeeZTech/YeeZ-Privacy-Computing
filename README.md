@@ -43,6 +43,7 @@ Fidelius runs on Intel SGX and requires confirmation that the hardware environme
 
 - **SGX Hardware (`PreRelease` / `Release`)**: Please refer to [Release_EN.md](./doc/Release_EN.md) to compile and run Fidelius. Note that repository signing keys have been removed for security; `PreRelease` requires external separated `KEYMGR`/`APPLET` signing keys (or explicit `YPC_ALLOW_EPHEMERAL_DEV_KEYS=ON` for local testing), and `Release` uses two-step offline signing.
 - **Simulation Mode (`Debug`, no SGX hardware required)**: Please refer to [Debug_EN.md](./doc/Debug_EN.md).
+- **Requirements & Security Highlights**: Requires CMake >= 3.15. KeyMgr enforces a compiled-in `YPC_TRUSTED_APPLET_MRSIGNER` baseline (runtime `set_access_control_policy` only tightens it), defaults to the v2 domain-separated signature protocol (`YPC_SIGNATURE_PROTOCOL_V2=ON`), isolates stdeth/GMSSL sealed keys via separate SGX AADs, and implements RFC 8998 / GB/T 36624 / NIST SP 800-38D SM4-GCM alongside GB/T 32918.2 SM2 `ZA` signing.
 
 ## Advanced Use
 - [developer documentation](./doc/Developer_EN.md)
