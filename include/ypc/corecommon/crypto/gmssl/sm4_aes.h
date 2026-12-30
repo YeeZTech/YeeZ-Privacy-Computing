@@ -13,6 +13,9 @@ public:
     return data_size + INITIALIZATION_VECTOR_SIZE;
   }
   static inline uint32_t get_data_size(uint32_t cipher_size) {
+    if (cipher_size < INITIALIZATION_VECTOR_SIZE) {
+      return 0;
+    }
     return cipher_size - INITIALIZATION_VECTOR_SIZE;
   }
   static inline uint32_t get_key_size() { return 16; }

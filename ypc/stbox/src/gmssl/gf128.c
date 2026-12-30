@@ -68,9 +68,11 @@ gf128_t gf128_zero(void)
 
 gf128_t gf128_from_hex(const char *s)
 {
-	uint8_t bin[16];
-	size_t len;
-	hex_to_bytes(s, strlen(s), bin, &len);
+	uint8_t bin[16] = {0};
+	size_t len = 0;
+	if (!s || strlen(s) != 32 || hex_to_bytes(s, 32, bin, &len) != 1 || len != 16) {
+		return gf128_zero();
+	}
 	return gf128_from_bytes(bin);
 }
 
@@ -78,8 +80,10 @@ int gf128_equ_hex(gf128_t a, const char *s)
 {
 	uint8_t bin1[16];
 	uint8_t bin2[16];
-	size_t len;
-	hex_to_bytes(s, strlen(s), bin1, &len);
+	size_t len = 0;
+	if (!s || strlen(s) != 32 || hex_to_bytes(s, 32, bin1, &len) != 1 || len != 16) {
+		return 0;
+	}
 	gf128_to_bytes(a, bin2);
 	return memcmp(bin1, bin2, sizeof(bin1)) == 0;
 }
@@ -106,39 +110,40 @@ gf128_t gf128_add(gf128_t a, gf128_t b)
 	return r;
 }
 
+/* Constant-time GF(2^128) multiplication per NIST SP 800-38D / GB/T 36624 / RFC 8998:
+ * reflected bit ordering with reduction polynomial R = 0xE1 || 0^120. */
 gf128_t gf128_mul(gf128_t a, gf128_t b)
 {
-	gf128_t r = {0, 0};
+	gf128_t z = {0, 0};
+	gf128_t v = b;
 	int i;
 
 	for (i = 0; i < 64; i++) {
-		uint64_t r_msb = (uint64_t)0 - (r.hi >> 63);
-		uint64_t b_msb = (uint64_t)0 - (b.hi >> 63);
-		r.hi = (r.hi << 1) | (r.lo >> 63);
-		r.lo = (r.lo << 1) ^ (r_msb & 0x87ULL);
-		r.hi ^= a.hi & b_msb;
-		r.lo ^= a.lo & b_msb;
-		b.hi <<= 1;
+		uint64_t a_bit = (uint64_t)0 - ((a.hi >> (63 - i)) & 1ULL);
+		uint64_t lsb = (uint64_t)0 - (v.lo & 1ULL);
+		z.hi ^= v.hi & a_bit;
+		z.lo ^= v.lo & a_bit;
+		v.lo = (v.lo >> 1) | (v.hi << 63);
+		v.hi = (v.hi >> 1) ^ (lsb & 0xE100000000000000ULL);
 	}
 	for (i = 0; i < 64; i++) {
-		uint64_t r_msb = (uint64_t)0 - (r.hi >> 63);
-		uint64_t b_msb = (uint64_t)0 - (b.lo >> 63);
-		r.hi = (r.hi << 1) | (r.lo >> 63);
-		r.lo = (r.lo << 1) ^ (r_msb & 0x87ULL);
-		r.hi ^= a.hi & b_msb;
-		r.lo ^= a.lo & b_msb;
-		b.lo <<= 1;
+		uint64_t a_bit = (uint64_t)0 - ((a.lo >> (63 - i)) & 1ULL);
+		uint64_t lsb = (uint64_t)0 - (v.lo & 1ULL);
+		z.hi ^= v.hi & a_bit;
+		z.lo ^= v.lo & a_bit;
+		v.lo = (v.lo >> 1) | (v.hi << 63);
+		v.hi = (v.hi >> 1) ^ (lsb & 0xE100000000000000ULL);
 	}
 
-	return r;
+	return z;
 }
 
 gf128_t gf128_mul2(gf128_t a)
 {
 	gf128_t r;
-	uint64_t a_msb = (uint64_t)0 - (a.hi >> 63);
-	r.hi = (a.hi << 1) | (a.lo >> 63);
-	r.lo = (a.lo << 1) ^ (a_msb & 0x87ULL);
+	uint64_t lsb = (uint64_t)0 - (a.lo & 1ULL);
+	r.lo = (a.lo >> 1) | (a.hi << 63);
+	r.hi = (a.hi >> 1) ^ (lsb & 0xE100000000000000ULL);
 	return r;
 }
 

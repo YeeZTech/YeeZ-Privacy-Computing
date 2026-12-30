@@ -122,10 +122,23 @@ int aes_cbc_padding_decrypt(const AES_KEY *key, const uint8_t iv[16],
 	aes_cbc_decrypt(key, iv, in + inlen - 16, 1, block);
 	padding = block[15];
 	if (padding < 1 || padding > 16) {
+		gmssl_secure_clear(block, sizeof(block));
 		return -1;
+	}
+	{
+		unsigned int bad = 0;
+		for (int i = 0; i < 16; i++) {
+			unsigned int is_pad = (i >= 16 - padding) ? 1u : 0u;
+			bad |= is_pad & (block[i] != (uint8_t)padding);
+		}
+		if (bad != 0) {
+			gmssl_secure_clear(block, sizeof(block));
+			return -1;
+		}
 	}
 	len -= padding;
 	memcpy(out + inlen - 16, block, len);
+	gmssl_secure_clear(block, sizeof(block));
 	*outlen = inlen - padding;
 	return 1;
 }
@@ -134,6 +147,15 @@ static void ctr_incr(uint8_t a[16])
 {
 	int i;
 	for (i = 15; i >= 0; i--) {
+		a[i]++;
+		if (a[i]) break;
+	}
+}
+
+static void gcm_inc32(uint8_t a[16])
+{
+	int i;
+	for (i = 15; i >= 12; i--) {
 		a[i]++;
 		if (a[i]) break;
 	}
@@ -186,7 +208,7 @@ int aes_gcm_encrypt(const AES_KEY *key, const uint8_t *iv, size_t ivlen,
 	while (left) {
 		uint8_t block[16];
 		size_t len = left < 16 ? left : 16;
-		ctr_incr(Y);
+		gcm_inc32(Y);
 		aes_encrypt(key, Y, block);
 		gmssl_memxor(pout, pin, block, len);
 		gmssl_secure_clear(block, sizeof(block));
@@ -242,7 +264,7 @@ int aes_gcm_decrypt(const AES_KEY *key, const uint8_t *iv, size_t ivlen,
 	while (left) {
 		uint8_t block[16];
 		size_t len = left < 16 ? left : 16;
-		ctr_incr(Y);
+		gcm_inc32(Y);
 		aes_encrypt(key, Y, block);
 		gmssl_memxor(pout, pin, block, len);
 		gmssl_secure_clear(block, sizeof(block));

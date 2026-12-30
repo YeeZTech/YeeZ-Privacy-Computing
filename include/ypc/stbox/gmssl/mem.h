@@ -50,7 +50,11 @@
 #define GMSSL_MEM_H
 
 #include <stddef.h> // where size_t from
+#include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 void memxor(void *r, const void *a, size_t len);
 void gmssl_memxor(void *r, const void *a, const void *b, size_t len);
@@ -59,6 +63,10 @@ int gmssl_secure_memcmp(const volatile void * volatile in_a, const volatile void
 void gmssl_secure_clear(void *ptr, size_t len);
 
 int mem_is_zero(const uint8_t *buf, size_t len);
+
+#ifdef __cplusplus
+}
+#endif
 
 
 #endif

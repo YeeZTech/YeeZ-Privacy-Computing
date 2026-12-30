@@ -682,7 +682,7 @@ void sm2_fn_mul(SM2_BN r, const SM2_BN a, const SM2_BN b)
 
 	/* r = zl - q (mod (2^32)^9) */
 
-	if (sm2_bn288_cmp(zl, q)) {
+	if (sm2_bn288_cmp(zl, q) >= 0) {
 		sm2_bn288_sub(zl, zl, q);
 	} else {
 		uint64_t c[9] = {0,0,0,0,0,0,0,0,0x100000000};
@@ -1142,6 +1142,9 @@ void sm2_point_to_uncompressed_octets(const SM2_POINT *P, uint8_t out[65])
 
 int sm2_point_from_octets(SM2_POINT *P, const uint8_t *in, size_t inlen)
 {
+	if (!P || !in || inlen == 0) {
+		return -1;
+	}
 	if ((*in == 0x02 || *in == 0x03) && inlen == 33) {
 		if (sm2_point_from_x(P, in + 1, *in) != 1) {
 			return -1;

@@ -140,6 +140,125 @@ uint32_t sm2_ecc::verify_signature(const uint8_t *data, uint32_t data_size,
   return stbox::stx_status::success;
 }
 
+uint32_t sm2_ecc::sign_message_with_id(const uint8_t *skey, uint32_t skey_size,
+                                       const uint8_t *data, uint32_t data_size,
+                                       uint8_t *sig, uint32_t sig_size,
+                                       const char *id, uint32_t id_len) {
+  if (skey == nullptr || sig == nullptr || (data_size > 0 && data == nullptr)) {
+    return stbox::stx_status::invalid_parameter;
+  }
+  if (skey_size != get_private_key_size()) {
+    LOG(ERROR) << "invalid skey size " << skey_size << ", expect "
+               << get_private_key_size();
+    return stbox::stx_status::ecc_invalid_skey_size;
+  }
+  if (sig_size != sizeof(SM2_SIGNATURE) || sig_size != get_signature_size()) {
+    LOG(ERROR) << "invalid sig size " << sig_size << ", expect "
+               << sizeof(SM2_SIGNATURE);
+    return stbox::stx_status::out_buffer_length_error;
+  }
+  const char *effective_id = (id != nullptr) ? id : SM2_DEFAULT_ID;
+  const size_t effective_id_len =
+      (id != nullptr) ? static_cast<size_t>(id_len) : SM2_DEFAULT_ID_LENGTH;
+  if (effective_id_len == 0 || effective_id_len > SM2_MAX_ID_LENGTH) {
+    return stbox::stx_status::invalid_parameter;
+  }
+
+  SM2_KEY key = {};
+  if (sm2_key_set_private_key(&key, skey) != 1) {
+    gmssl_secure_clear(&key, sizeof(key));
+    return stbox::stx_status::sm2_point_generate_error;
+  }
+
+  uint8_t z[SM3_DIGEST_SIZE] = {0};
+  if (sm2_compute_z(z, &key.public_key, effective_id, effective_id_len) != 1) {
+    gmssl_secure_clear(&key, sizeof(key));
+    return stbox::stx_status::sm2_sign_error;
+  }
+
+  SM3_CTX sm3_ctx;
+  uint8_t dgst[SM3_DIGEST_SIZE] = {0};
+  sm3_init(&sm3_ctx);
+  sm3_update(&sm3_ctx, z, sizeof(z));
+  if (data_size > 0) {
+    sm3_update(&sm3_ctx, data, data_size);
+  }
+  sm3_finish(&sm3_ctx, dgst);
+
+  SM2_SIGNATURE sm2_sig = {};
+  int sign_res = sm2_do_sign(&key, dgst, &sm2_sig);
+  gmssl_secure_clear(&key, sizeof(key));
+  gmssl_secure_clear(&sm3_ctx, sizeof(sm3_ctx));
+  gmssl_secure_clear(dgst, sizeof(dgst));
+  gmssl_secure_clear(z, sizeof(z));
+  if (sign_res != 1) {
+    return stbox::stx_status::sm2_sign_error;
+  }
+  memcpy(sig, &sm2_sig, sizeof(SM2_SIGNATURE));
+  return stbox::stx_status::success;
+}
+
+uint32_t sm2_ecc::verify_signature_with_id(const uint8_t *data,
+                                           uint32_t data_size,
+                                           const uint8_t *sig,
+                                           uint32_t sig_size,
+                                           const uint8_t *public_key,
+                                           uint32_t pkey_size,
+                                           const char *id, uint32_t id_len) {
+  if (sig == nullptr || public_key == nullptr ||
+      (data_size > 0 && data == nullptr)) {
+    return stbox::stx_status::invalid_parameter;
+  }
+  if (sig_size != sizeof(SM2_SIGNATURE) || sig_size != get_signature_size()) {
+    LOG(ERROR) << "invalid sig size " << sig_size << ", expect "
+               << sizeof(SM2_SIGNATURE);
+    return stbox::stx_status::invalid_parameter;
+  }
+  if (pkey_size != sizeof(SM2_POINT) || pkey_size != get_public_key_size()) {
+    LOG(ERROR) << "invalid pkey size " << pkey_size << ", expect "
+               << sizeof(SM2_POINT);
+    return stbox::stx_status::ecc_invalid_pkey_size;
+  }
+  const char *effective_id = (id != nullptr) ? id : SM2_DEFAULT_ID;
+  const size_t effective_id_len =
+      (id != nullptr) ? static_cast<size_t>(id_len) : SM2_DEFAULT_ID_LENGTH;
+  if (effective_id_len == 0 || effective_id_len > SM2_MAX_ID_LENGTH) {
+    return stbox::stx_status::invalid_parameter;
+  }
+
+  SM2_KEY key = {};
+  SM2_POINT sm2_public_key = {};
+  memcpy(&sm2_public_key, public_key, sizeof(SM2_POINT));
+  if (sm2_key_set_public_key(&key, &sm2_public_key) != 1) {
+    return stbox::stx_status::sm2_empty_public_error;
+  }
+
+  uint8_t z[SM3_DIGEST_SIZE] = {0};
+  if (sm2_compute_z(z, &key.public_key, effective_id, effective_id_len) != 1) {
+    return stbox::stx_status::sm2_verify_error;
+  }
+
+  SM3_CTX sm3_ctx;
+  uint8_t dgst[SM3_DIGEST_SIZE] = {0};
+  sm3_init(&sm3_ctx);
+  sm3_update(&sm3_ctx, z, sizeof(z));
+  if (data_size > 0) {
+    sm3_update(&sm3_ctx, data, data_size);
+  }
+  sm3_finish(&sm3_ctx, dgst);
+
+  SM2_SIGNATURE sm2_sig = {};
+  memcpy(&sm2_sig, sig, sizeof(SM2_SIGNATURE));
+  int verify_res = sm2_do_verify(&key, dgst, &sm2_sig);
+  if (verify_res == -1) {
+    return stbox::stx_status::sm2_verify_error;
+  }
+  if (verify_res == 0) {
+    return stbox::stx_status::sm2_get_false_sign;
+  }
+  return stbox::stx_status::success;
+}
+
 uint32_t sm2_ecc::ecdh_shared_key(const uint8_t *skey, uint32_t skey_size,
                                   const uint8_t *public_key, uint32_t pkey_size,
                                   uint8_t *shared_key,
@@ -184,11 +303,20 @@ uint32_t sm2_ecc::ecdh_shared_key(const uint8_t *skey, uint32_t skey_size,
     return stbox::stx_status::sm2_shared_key_error;
   }
 
-  uint32_t hash_size = sm3_hash::get_msg_hash_size();
-  uint8_t tmp_shared_key[pkey_size], hash[hash_size];
-  memcpy(tmp_shared_key, &out, pkey_size);
-  sm3_hash::msg_hash(tmp_shared_key, pkey_size, hash, hash_size);
+  uint8_t tmp_shared_key[sizeof(SM2_POINT)];
+  uint8_t hash[SM3_DIGEST_SIZE];
+  memcpy(tmp_shared_key, &out, sizeof(SM2_POINT));
+  gmssl_secure_clear(&out, sizeof(out));
+  uint32_t hash_ret =
+      sm3_hash::msg_hash(tmp_shared_key, sizeof(tmp_shared_key), hash,
+                         sizeof(hash));
+  gmssl_secure_clear(tmp_shared_key, sizeof(tmp_shared_key));
+  if (hash_ret != stbox::stx_status::success) {
+    gmssl_secure_clear(hash, sizeof(hash));
+    return hash_ret;
+  }
   memcpy(shared_key, hash, shared_key_size);
+  gmssl_secure_clear(hash, sizeof(hash));
   return stbox::stx_status::success;
 }
 

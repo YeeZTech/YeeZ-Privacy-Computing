@@ -24,6 +24,21 @@ struct sm2_ecc {
                                    const uint8_t *public_key,
                                    uint32_t pkey_size);
 
+  static uint32_t sign_message_with_id(const uint8_t *skey, uint32_t skey_size,
+                                       const uint8_t *data, uint32_t data_size,
+                                       uint8_t *sig, uint32_t sig_size,
+                                       const char *id = nullptr,
+                                       uint32_t id_len = 0);
+
+  static uint32_t verify_signature_with_id(const uint8_t *data,
+                                           uint32_t data_size,
+                                           const uint8_t *sig,
+                                           uint32_t sig_size,
+                                           const uint8_t *public_key,
+                                           uint32_t pkey_size,
+                                           const char *id = nullptr,
+                                           uint32_t id_len = 0);
+
   inline static uint32_t get_ecdh_shared_key_size() { return 16; }
   static uint32_t ecdh_shared_key(const uint8_t *skey, uint32_t skey_size,
                                   const uint8_t *public_key, uint32_t pkey_size,

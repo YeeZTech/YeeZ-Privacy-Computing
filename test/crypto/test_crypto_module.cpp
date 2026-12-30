@@ -48,7 +48,7 @@ ypc::bytes test_crypto_sgx_module::test_aes_gcm_encrypt(const ypc::bytes &key,
   char mac[16];
   cipher = ypc::bytes(data.size());
 
-  auto t = ecall<uint32_t>(::aes_gcm_encrypt, (uint8_t *)&key[0],
+  auto t = ecall<uint32_t>(::test_aes_gcm_encrypt, (uint8_t *)&key[0],
                            (uint8_t *)&data[0], data.size(),
                            (uint8_t *)&cipher[0], (uint8_t *)&iv[0], iv.size(),
                            (uint8_t *)&aad[0], aad.size(), (uint8_t *)mac);

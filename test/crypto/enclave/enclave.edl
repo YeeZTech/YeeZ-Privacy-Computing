@@ -19,7 +19,7 @@ enclave {
       [in, size=32] uint8_t * skey,
       [out, size=64] uint8_t * pkey);
 
-    public uint32_t aes_gcm_encrypt(
+    public uint32_t test_aes_gcm_encrypt(
       [in, size=16] uint8_t * key,
       [in, size=data_size] uint8_t * data,
       uint32_t data_size,

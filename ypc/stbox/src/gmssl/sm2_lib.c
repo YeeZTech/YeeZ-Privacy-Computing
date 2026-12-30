@@ -151,6 +151,10 @@ int sm2_do_verify(const SM2_KEY *key, const uint8_t dgst[32], const SM2_SIGNATUR
 	SM2_BN x;
 	SM2_BN t;
 
+	if (!key || !dgst || !sig) {
+		return -1;
+	}
+
 	// parse signature values
 	sm2_bn_from_bytes(r, sig->r);	//print_bn("r", r);
 	sm2_bn_from_bytes(s, sig->s);	//print_bn("s", s);
@@ -161,9 +165,6 @@ int sm2_do_verify(const SM2_KEY *key, const uint8_t dgst[32], const SM2_SIGNATUR
 		return -1;
 	}
 
-	if (!key || !dgst || !sig) {
-		return -1;
-	}
 	if (sm2_point_is_on_curve(&key->public_key) != 1) {
 		return -1;
 	}
@@ -181,6 +182,9 @@ int sm2_do_verify(const SM2_KEY *key, const uint8_t dgst[32], const SM2_SIGNATUR
 
 	// Q = s * G + t * P
 	sm2_jacobian_point_mul_sum(R, t, P, s);
+	if (sm2_jacobian_point_is_at_infinity(R)) {
+		return 0;
+	}
 	sm2_jacobian_point_get_xy(R, x, NULL);
 					//print_bn("x", x);
 
@@ -289,14 +293,10 @@ int sm2_verify(const SM2_KEY *key, const uint8_t dgst[32], const uint8_t *sig, s
 	return 1;
 }
 
-extern void sm3_compress_blocks(uint32_t digest[8], const uint8_t *data, size_t blocks);
-
 int sm2_compute_z(uint8_t z[32], const SM2_POINT *pub, const char *id, size_t idlen)
 {
-	uint8_t zin[] = {
-		0x00, 0x80,
-		0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
-		0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
+	/* GB/T 32918.2 SM2 curve parameters: a || b || Gx || Gy (128 bytes). */
+	static const uint8_t sm2_params[128] = {
 		0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF,
 		0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
 		0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
@@ -305,67 +305,33 @@ int sm2_compute_z(uint8_t z[32], const SM2_POINT *pub, const char *id, size_t id
 		0x4D, 0x5A, 0x9E, 0x4B, 0xCF, 0x65, 0x09, 0xA7,
 		0xF3, 0x97, 0x89, 0xF5, 0x15, 0xAB, 0x8F, 0x92,
 		0xDD, 0xBC, 0xBD, 0x41, 0x4D, 0x94, 0x0E, 0x93,
-       		0x32, 0xC4, 0xAE, 0x2C, 0x1F, 0x19, 0x81, 0x19,
+		0x32, 0xC4, 0xAE, 0x2C, 0x1F, 0x19, 0x81, 0x19,
 		0x5F, 0x99, 0x04, 0x46, 0x6A, 0x39, 0xC9, 0x94,
 		0x8F, 0xE3, 0x0B, 0xBF, 0xF2, 0x66, 0x0B, 0xE1,
 		0x71, 0x5A, 0x45, 0x89, 0x33, 0x4C, 0x74, 0xC7,
 		0xBC, 0x37, 0x36, 0xA2, 0xF4, 0xF6, 0x77, 0x9C,
 		0x59, 0xBD, 0xCE, 0xE3, 0x6B, 0x69, 0x21, 0x53,
 		0xD0, 0xA9, 0x87, 0x7C, 0xC6, 0x2A, 0x47, 0x40,
-        	0x02, 0xDF, 0x32, 0xE5, 0x21, 0x39, 0xF0, 0xA0,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x06, 0x90,
+		0x02, 0xDF, 0x32, 0xE5, 0x21, 0x39, 0xF0, 0xA0,
 	};
+	SM3_CTX ctx;
+	uint8_t idbits[2];
 
-	if (!z || !pub || !id) {
+	if (!z || !pub || !id || idlen == 0 || idlen > SM2_MAX_ID_LENGTH) {
 		return -1;
 	}
 
+	idbits[0] = (uint8_t)((idlen * 8) >> 8);
+	idbits[1] = (uint8_t)((idlen * 8) & 0xff);
 
-	if (strcmp(id, "1234567812345678") == 0) {
-		uint32_t digest[8] = {
-			0xadadedb5U, 0x0446043fU, 0x08a87aceU, 0xe86d2243U,
-			0x8e232383U, 0xbfc81fe2U, 0xcf9117c8U, 0x4707011dU,
-		};
-		memcpy(&zin[128], pub->x, 32);
-		memcpy(&zin[160], pub->y, 32);
-		sm3_compress_blocks(digest, zin, 2);
-		PUTU32(z     , digest[0]);
-		PUTU32(z +  4, digest[1]);
-		PUTU32(z +  8, digest[2]);
-		PUTU32(z + 12, digest[3]);
-		PUTU32(z + 16, digest[4]);
-		PUTU32(z + 20, digest[5]);
-		PUTU32(z + 24, digest[6]);
-		PUTU32(z + 28, digest[7]);
-
-	} else {
-		SM3_CTX ctx;
-		uint8_t idbits[2];
-
-		idbits[0] = (uint8_t)(idlen >> 5);
-		idbits[1] = (uint8_t)(idlen << 3);
-
-		sm3_init(&ctx);
-		sm3_update(&ctx, idbits, 2);
-		sm3_update(&ctx, (uint8_t *)id, idlen);
-		sm3_update(&ctx, zin + 18, 128);
-		sm3_update(&ctx, pub->x, 32);
-		sm3_update(&ctx, pub->y, 32);
-		sm3_finish(&ctx, z);
-	}
+	sm3_init(&ctx);
+	sm3_update(&ctx, idbits, sizeof(idbits));
+	sm3_update(&ctx, (const uint8_t *)id, idlen);
+	sm3_update(&ctx, sm2_params, sizeof(sm2_params));
+	sm3_update(&ctx, pub->x, 32);
+	sm3_update(&ctx, pub->y, 32);
+	sm3_finish(&ctx, z);
+	gmssl_secure_clear(&ctx, sizeof(ctx));
 
 	return 1;
 }
@@ -409,8 +375,10 @@ int sm2_sign_finish(SM2_SIGN_CTX *ctx, uint8_t *sig, size_t *siglen)
 		return -1;
 	}
 	sm3_finish(&ctx->sm3_ctx, dgst);
-	if ((ret = sm2_sign(&ctx->key, dgst, sig, siglen)) != 1) {
-		if (ret < 0) {}
+	ret = sm2_sign(&ctx->key, dgst, sig, siglen);
+	gmssl_secure_clear(dgst, sizeof(dgst));
+	gmssl_secure_clear(&ctx->key, sizeof(ctx->key));
+	if (ret != 1) {
 		return ret;
 	}
 	return 1;
@@ -611,10 +579,16 @@ int sm2_do_decrypt(const SM2_KEY *key, const SM2_CIPHERTEXT *in, uint8_t *out, s
 	sm3_finish(&sm3_ctx, hash);
 
 	// check if u == C3
-	if (memcmp(in->hash, hash, sizeof(hash)) != 0) {
+	gmssl_secure_clear(buf, sizeof(buf));
+	gmssl_secure_clear(&_P, sizeof(_P));
+	gmssl_secure_clear(&sm3_ctx, sizeof(sm3_ctx));
+	if (gmssl_secure_memcmp(in->hash, hash, sizeof(hash)) != 0) {
+		gmssl_secure_clear(hash, sizeof(hash));
+		gmssl_secure_clear(out, inlen);
+		*outlen = 0;
 		return -1;
 	}
-
+	gmssl_secure_clear(hash, sizeof(hash));
 	return 1;
 }
 

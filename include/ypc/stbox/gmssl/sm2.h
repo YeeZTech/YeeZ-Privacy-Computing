@@ -49,6 +49,7 @@
 #ifndef GMSSL_SM2_H
 #define GMSSL_SM2_H
 
+#include <gmssl/mem.h>
 #include <gmssl/sm3.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -84,7 +85,7 @@ int sm2_bn_rand_range(
 #define sm2_bn_set_zero(r) memset((r), 0, sizeof(SM2_BN))
 #define sm2_bn_set_one(r) sm2_bn_set_word((r), 1)
 #define sm2_bn_copy(r, a) memcpy((r), (a), sizeof(SM2_BN))
-#define sm2_bn_clean(r) memset((r), 0, sizeof(SM2_BN))
+#define sm2_bn_clean(r) gmssl_secure_clear((r), sizeof(SM2_BN))
 
 // GF(p)
 typedef SM2_BN SM2_Fp;
