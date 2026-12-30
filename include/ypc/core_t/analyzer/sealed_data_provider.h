@@ -6,9 +6,11 @@
 #include "ypc/core_t/ecommon/package.h"
 #include "ypc/corecommon/package.h"
 #include "ypc/stbox/ebyte.h"
+#include "ypc/stbox/scope_guard.h"
 #include "ypc/stbox/stx_common.h"
 #include "ypc/stbox/tsgx/channel/dh_session_initiator.h"
 #include "ypc/stbox/tsgx/log.h"
+#include <cstring>
 #include <ff/util/ntobject.h>
 #include <sgx_lfence.h>
 #include <sgx_trts.h>
@@ -18,17 +20,25 @@ template <typename Crypto>
 class sealed_data_provider : public data_source_with_dhash {
   typedef Crypto crypto;
 public:
+  static constexpr uint32_t kMaxBatchSize = 64u * 1024u * 1024u;
+
   sealed_data_provider(const stbox::bytes &data_hash,
                        const stbox::bytes &private_key)
       : data_source_with_dhash(data_hash), m_item_index(0),
         m_private_key(private_key) {
     // magic string here, Do Not Change!
-    crypto::hash_256(stbox::bytes("Fidelius"), m_actual_data_hash);
-    crypto::generate_pkey_from_skey(m_private_key, m_public_key);
+    if (crypto::hash_256(stbox::bytes("Fidelius"), m_actual_data_hash) != 0) {
+      wipe_private_key();
+      throw std::runtime_error("hash_256 init failed");
+    }
+    if (crypto::generate_pkey_from_skey(m_private_key, m_public_key) != 0) {
+      wipe_private_key();
+      throw std::runtime_error("generate_pkey_from_skey failed");
+    }
     m_data_reach_end = false;
   }
 
-  virtual ~sealed_data_provider() {}
+  virtual ~sealed_data_provider() { wipe_private_key(); }
 
   virtual bool process() {
     if (m_data_reach_end) {
@@ -50,6 +60,7 @@ public:
         return false;
       }
       if (t_sealed_data == nullptr || t_sealed_data_len == 0 ||
+          t_sealed_data_len > kMaxBatchSize ||
           sgx_is_outside_enclave(t_sealed_data, t_sealed_data_len) == 0) {
         LOG(ERROR) << "invalid untrusted batch buffer from next_data_batch";
         m_data_reach_end = true;
@@ -65,6 +76,11 @@ public:
 
         // TODO we may optimize this by reusing the shared key
         stbox::bytes msg;
+        stbox::scope_guard _wipe_msg([&msg]() {
+          if (!msg.empty()) {
+            memset_s(msg.data(), msg.size(), 0, msg.size());
+          }
+        });
         ret = crypto::decrypt_message_with_prefix(
             m_private_key, sealed_data, msg, ypc::utc::crypto_prefix_arbitrary);
         if (ret) {
@@ -80,9 +96,12 @@ public:
           return false;
         }
 
-        for (auto b : m_items) {
+        for (const auto &b : m_items) {
           stbox::bytes k = m_actual_data_hash + b;
-          crypto::hash_256(k, m_actual_data_hash);
+          if (crypto::hash_256(k, m_actual_data_hash) != 0) {
+            m_data_reach_end = true;
+            return false;
+          }
         }
 
         m_item_index = 0;
@@ -92,7 +111,6 @@ public:
         m_data_reach_end = true;
         return false;
       }
-      return true;
     }
   }
 
@@ -106,6 +124,13 @@ public:
   const bytes &private_key() const { return m_private_key; }
 
 protected:
+  void wipe_private_key() noexcept {
+    if (!m_private_key.empty()) {
+      memset_s(m_private_key.data(), m_private_key.size(), 0,
+               m_private_key.size());
+    }
+  }
+
   bytes m_actual_data_hash;
   std::vector<stbox::bytes> m_items;
   size_t m_item_index;

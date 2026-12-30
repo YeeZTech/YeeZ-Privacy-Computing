@@ -22,9 +22,11 @@ public:
     parser_var_t::m_parser.reset(new ParserT());
     return stbox::stx_status::success;
   }
+  void reset_parser_only() { parser_var_t::m_parser.reset(); }
+  void reset_engine() { parser_var_t::m_engine.reset(); }
   void reset_parser() {
-    parser_var_t::m_parser.reset();
-    parser_var_t::m_engine.reset();
+    reset_parser_only();
+    reset_engine();
   }
 };
 
@@ -46,9 +48,11 @@ public:
         new ParserT(data_source_var_t::m_datasource.get()));
     return stbox::stx_status::success;
   }
+  void reset_parser_only() { parser_var_t::m_parser.reset(); }
+  void reset_engine() { parser_var_t::m_engine.reset(); }
   void reset_parser() {
-    parser_var_t::m_parser.reset();
-    parser_var_t::m_engine.reset();
+    reset_parser_only();
+    reset_engine();
   }
 };
 
@@ -75,9 +79,11 @@ public:
     parser_var_t::m_parser.reset(new ParserT(data_source_var_t::m_datasource));
     return stbox::stx_status::success;
   }
+  void reset_parser_only() { parser_var_t::m_parser.reset(); }
+  void reset_engine() { parser_var_t::m_engine.reset(); }
   void reset_parser() {
-    parser_var_t::m_parser.reset();
-    parser_var_t::m_engine.reset();
+    reset_parser_only();
+    reset_engine();
   }
 };
 } // namespace internal

@@ -85,10 +85,12 @@ class algo_wrapper
     internal::result_var::reset_result_var();
   }
 
-  void reset_task_state() {
-    keymgr_session_t::close_keymgr_session();
-    parser_interface_t::reset_parser();
+  void reset_task_state() noexcept {
+    // Destroy parser first, then data sources (their ~functor() unregisters
+    // from live m_engine), then m_engine last.
+    parser_interface_t::reset_parser_only();
     data_interface_t::reset_data_source();
+    parser_interface_t::reset_engine();
     data_hash_interface_t::reset_data_hash();
     model_interface_t::reset_model();
     algo_interface_t::reset_algo_state();
@@ -97,9 +99,14 @@ class algo_wrapper
     m_datasource_ready = false;
     m_model_ready = false;
     m_state = task_state::idle;
+    try {
+      (void)keymgr_session_t::close_keymgr_session();
+    } catch (...) {
+    }
   }
 
 public:
+  ~algo_wrapper() { reset_task_state(); }
   template <typename DS = DataSession,
             typename std::enable_if<
                 !std::is_same<DS, noinput_data_stream>::value, int>::type = 0>
@@ -264,11 +271,9 @@ public:
   }
 
   uint32_t get_parser_type() const {
-    ypc::utc::parser_type_t type;
-    type.d.result_type = result_type_traits<Result>::value;
-    type.d.data_source_type = datasource_type_traits<DataSession>::value;
-    type.d.has_model = model_type_traits<ModelT>::value;
-    return type.value;
+    return (result_type_traits<Result>::value & 0xFU) |
+           ((datasource_type_traits<DataSession>::value & 0xFU) << 4U) |
+           ((model_type_traits<ModelT>::value & 0x1U) << 8U);
   }
 
 private:

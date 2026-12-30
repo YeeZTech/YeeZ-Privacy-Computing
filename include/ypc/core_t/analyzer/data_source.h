@@ -15,7 +15,7 @@ typedef ::ff::util::ntobject<nt<bytes>::data> data_source_output_t;
 class data_source_with_dhash : public data_source<bytes> {
 public:
   inline data_source_with_dhash(const stbox::bytes &data_hash)
-      : m_expect_data_hash(data_hash) {}
+      : m_expect_data_hash(data_hash), m_data_reach_end(false) {}
 
   virtual ~data_source_with_dhash() {}
 
@@ -27,6 +27,5 @@ public:
 protected:
   bytes m_expect_data_hash;
   bool m_data_reach_end;
-  uint32_t m_counter;
 };
 } // namespace ypc

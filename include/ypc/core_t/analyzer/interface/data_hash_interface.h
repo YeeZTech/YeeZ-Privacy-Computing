@@ -30,10 +30,11 @@ protected:
 
     for (uint32_t i = 0; i < rs.size(); ++i) {
       joint_bytes += rs[i];
-      LOG(INFO) << i << "-th data with data hash: " << rs[i];
     }
 
-    Crypto::hash_256(joint_bytes, data_hash_var::m_data_hash);
+    if (Crypto::hash_256(joint_bytes, data_hash_var::m_data_hash) != 0) {
+      throw std::runtime_error("hash_256 failed in set_data_hash");
+    }
 #ifdef DEBUG
     LOG(INFO) << "final data hash: " << data_hash_var::m_data_hash;
 #endif

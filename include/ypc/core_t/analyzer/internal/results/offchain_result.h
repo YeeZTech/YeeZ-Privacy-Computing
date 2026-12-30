@@ -29,12 +29,6 @@ class offchain_result : virtual public request_key_var<true>,
 
 public:
   uint32_t generate_result() {
-    stbox::bytes skey = internal_key_t::get_internal_private_key();
-    stbox::scope_guard _wipe_skey([&skey]() {
-      if (!skey.empty()) {
-        memset_s(skey.data(), skey.size(), 0, skey.size());
-      }
-    });
     m_tmp_pkey = internal_key_t::get_internal_public_key();
 
     auto rs = result_var::m_result;

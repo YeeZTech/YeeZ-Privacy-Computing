@@ -4,6 +4,7 @@
 namespace ypc {
 class analyzer_context {
 public:
+  virtual ~analyzer_context() = default;
   virtual uint32_t
   request_private_key_for_public_key(const stbox::bytes &pubkey,
                                      stbox::bytes &private_key,

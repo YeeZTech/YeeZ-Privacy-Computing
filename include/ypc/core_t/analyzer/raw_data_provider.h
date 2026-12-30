@@ -16,13 +16,17 @@
 #include "ypc/corecommon/crypto/stdeth.h"
 
 namespace ypc {
+template <typename Crypto = ::ypc::crypto::eth_sgx_crypto>
 class raw_data_provider : public data_source_with_dhash {
 public:
-  typedef ::ypc::crypto::eth_sgx_crypto crypto;
+  typedef Crypto crypto;
+  static constexpr uint32_t kMaxBatchSize = 64u * 1024u * 1024u;
 
   inline raw_data_provider(const ::stbox::bytes &hash)
       : data_source_with_dhash(hash), m_item_index(0) {
-    crypto::hash_256(stbox::bytes("Fidelius"), m_actual_data_hash);
+    if (crypto::hash_256(stbox::bytes("Fidelius"), m_actual_data_hash) != 0) {
+      throw std::runtime_error("hash_256 init failed");
+    }
     m_data_reach_end = false;
   }
 
@@ -48,6 +52,7 @@ public:
         return false;
       }
       if (t_sealed_data == nullptr || t_sealed_data_len == 0 ||
+          t_sealed_data_len > kMaxBatchSize ||
           sgx_is_outside_enclave(t_sealed_data, t_sealed_data_len) == 0) {
         LOG(ERROR) << "invalid untrusted batch buffer from next_data_batch";
         m_data_reach_end = true;
@@ -68,9 +73,12 @@ public:
           return false;
         }
 
-        for (auto b : m_items) {
+        for (const auto &b : m_items) {
           stbox::bytes k = m_actual_data_hash + b;
-          crypto::hash_256(k, m_actual_data_hash);
+          if (crypto::hash_256(k, m_actual_data_hash) != 0) {
+            m_data_reach_end = true;
+            return false;
+          }
         }
 
         m_item_index = 0;

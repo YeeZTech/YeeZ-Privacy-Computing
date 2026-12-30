@@ -11,7 +11,10 @@
 #include "ypc/corecommon/nt_cols.h"
 #include "ypc/corecommon/package.h"
 #include "ypc/stbox/ebyte.h"
+#include "ypc/stbox/scope_guard.h"
 #include "ypc/stbox/stx_status.h"
+#include <cstring>
+#include <set>
 
 namespace ypc {
 namespace internal {
@@ -28,7 +31,7 @@ public:
     }
     // in this case, @data_source_info is data hash
     m_datasource.reset(
-        new raw_data_provider(stbox::bytes(data_source_info, len)));
+        new raw_data_provider<Crypto>(stbox::bytes(data_source_info, len)));
     return stbox::stx_status::success;
   }
   uint32_t check_actual_data_hash() {
@@ -37,8 +40,7 @@ public:
       return stbox::stx_status::data_source_not_set;
     }
     if (p->data_hash() != p->expect_data_hash()) {
-      LOG(ERROR) << "expect " << p->expect_data_hash() << ", got "
-                 << p->data_hash();
+      LOG(ERROR) << "actual data hash does not match expected data hash";
       return stbox::stx_status::data_hash_not_same_as_expect;
     }
     return stbox::stx_status::success;
@@ -66,15 +68,26 @@ class data_interface<Crypto, sealed_data_stream>
 
 public:
   uint32_t init_data_source(const uint8_t *data_source_info, uint32_t len) {
+    if (data_source_info == nullptr && len > 0) {
+      return stbox::stx_status::invalid_parameter;
+    }
     using ntt = nt<stbox::bytes>;
     auto pkg = make_package<typename cast_obj_to_package<
         ntt::sealed_data_info_t>::type>::from_bytes(data_source_info, len);
+    if (pkg.get<ntt::pkey>().empty()) {
+      return stbox::stx_status::invalid_parameter;
+    }
     auto ret = keymgr_session::init_keymgr_session();
     if (ret) {
       LOG(ERROR) << "init_keymgr_session failed: " << stbox::status_string(ret);
       return ret;
     }
     stbox::bytes private_key, dian_pkey;
+    stbox::scope_guard _wipe_skey([&private_key]() {
+      if (!private_key.empty()) {
+        memset_s(private_key.data(), private_key.size(), 0, private_key.size());
+      }
+    });
     ret = keymgr_interface_t::request_private_key_for_public_key(
         pkg.get<ntt::pkey>(), private_key, dian_pkey);
     if (ret) {
@@ -95,8 +108,7 @@ public:
       return stbox::stx_status::data_source_not_set;
     }
     if (p->data_hash() != p->expect_data_hash()) {
-      LOG(ERROR) << "expect " << p->expect_data_hash() << ", got "
-                 << p->data_hash();
+      LOG(ERROR) << "actual data hash does not match expected data hash";
       return stbox::stx_status::data_hash_not_same_as_expect;
     }
     return stbox::stx_status::success;
@@ -115,40 +127,63 @@ class data_interface<Crypto, multi_data_stream>
   typedef keymgr_interface<Crypto> keymgr_interface_t;
 
 public:
+  static constexpr size_t kMaxMultiDataSources = 128;
+
   uint32_t init_data_source(const uint8_t *data_source_info, uint32_t len) {
+    if (data_source_info == nullptr && len > 0) {
+      return stbox::stx_status::invalid_parameter;
+    }
     using ntt = nt<stbox::bytes>;
     auto pkg = make_package<typename cast_obj_to_package<
         ntt::multi_sealed_data_info_t>::type>::from_bytes(data_source_info,
                                                           len);
+    auto infos = pkg.get<ntt::sealed_data_info_vector>();
+    if (infos.empty() || infos.size() > kMaxMultiDataSources) {
+      LOG(ERROR) << "invalid multi_data_stream source count: " << infos.size();
+      return stbox::stx_status::invalid_parameter;
+    }
     auto ret = keymgr_session::init_keymgr_session();
     if (ret) {
       LOG(ERROR) << "init_keymgr_session failed: " << stbox::status_string(ret);
       return ret;
     }
-    auto infos = pkg.get<ntt::sealed_data_info_vector>();
     std::vector<std::shared_ptr<data_source_with_dhash>> new_datasource;
     std::vector<stbox::bytes> new_ds_use_pkey;
-    for (auto &sdi : infos) {
-      if (!sdi.get<ntt::pkey>().empty()) {
-        stbox::bytes private_key;
-        stbox::bytes dian_pkey;
-        ret = keymgr_interface_t::request_private_key_for_public_key(
-            sdi.get<ntt::pkey>(), private_key, dian_pkey);
-        auto hash = sdi.get<ntt::data_hash>();
-        if (ret != 0) {
-          LOG(ERROR) << "request_private_key_for_public_key for data hash "
-                     << hash << " failed: " << stbox::status_string(ret);
-          return ret;
-        }
-        new_ds_use_pkey.push_back(sdi.get<ntt::pkey>() +
-                                  sdi.get<ntt::data_hash>());
-        new_datasource.push_back(std::shared_ptr<data_source_with_dhash>(
-            new sealed_data_provider<Crypto>(sdi.get<ntt::data_hash>(),
-                                             private_key)));
-      } else {
-        new_datasource.push_back(std::shared_ptr<data_source_with_dhash>(
-            new raw_data_provider(sdi.get<ntt::data_hash>())));
+    std::set<stbox::bytes> seen_sources;
+    new_datasource.reserve(infos.size());
+    new_ds_use_pkey.reserve(infos.size());
+    for (const auto &sdi : infos) {
+      const auto &pkey = sdi.get<ntt::pkey>();
+      const auto &hash = sdi.get<ntt::data_hash>();
+      // Strictly require encrypted (sealed) sources with non-empty pkey & hash
+      // and disallow duplicate (pkey, data_hash) entries.
+      if (pkey.empty() || hash.empty()) {
+        LOG(ERROR) << "multi_data_stream requires non-empty pkey and data_hash";
+        return stbox::stx_status::invalid_parameter;
       }
+      stbox::bytes key_id = pkey + hash;
+      if (!seen_sources.insert(key_id).second) {
+        LOG(ERROR) << "duplicate (pkey, data_hash) in multi_data_stream";
+        return stbox::stx_status::invalid_parameter;
+      }
+      stbox::bytes private_key;
+      stbox::bytes dian_pkey;
+      stbox::scope_guard _wipe_skey([&private_key]() {
+        if (!private_key.empty()) {
+          memset_s(private_key.data(), private_key.size(), 0,
+                   private_key.size());
+        }
+      });
+      ret = keymgr_interface_t::request_private_key_for_public_key(
+          pkey, private_key, dian_pkey);
+      if (ret != 0) {
+        LOG(ERROR) << "request_private_key_for_public_key for data hash "
+                   << hash << " failed: " << stbox::status_string(ret);
+        return ret;
+      }
+      new_ds_use_pkey.push_back(std::move(key_id));
+      new_datasource.push_back(std::shared_ptr<data_source_with_dhash>(
+          new sealed_data_provider<Crypto>(hash, private_key)));
     }
     m_datasource = std::move(new_datasource);
     m_ds_use_pkey = std::move(new_ds_use_pkey);
@@ -164,8 +199,7 @@ public:
         return stbox::stx_status::data_source_not_set;
       }
       if (ds->data_hash() != ds->expect_data_hash()) {
-        LOG(ERROR) << "expect " << ds->expect_data_hash() << ", got "
-                   << ds->data_hash();
+        LOG(ERROR) << "actual data hash does not match expected data hash";
         return stbox::stx_status::data_hash_not_same_as_expect;
       }
     }

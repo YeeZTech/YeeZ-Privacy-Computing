@@ -31,42 +31,8 @@ public:
       return stbox::stx_status::forward_target_not_set;
     }
 
-    // 1. gen private key
-    stbox::bytes shu_skey = internal_key_t::get_internal_private_key();
+    // 1. get internal public key (private key stays inside internal_key_var)
     stbox::bytes shu_pkey = internal_key_t::get_internal_public_key();
-    /*
-    auto ret = ecc::gen_private_key(shu_skey);
-    if (ret) {
-      LOG(ERROR) << "gen_private_key failed: " << stbox::status_string(ret);
-      return ret;
-    }
-    stbox::bytes shu_pkey;
-    ret = ecc::generate_pkey_from_skey(shu_skey, shu_pkey);
-    if (ret) {
-      LOG(ERROR) << "generate_pkey_from_skey failed: "
-                 << stbox::status_string(ret);
-      return ret;
-    }
-    // 2. gen forward for private key
-    stbox::bytes encrypted_skey;
-    ret = ecc::encrypt_message_with_prefix(m_target_dian_pkey, shu_skey,
-                                           utc::crypto_prefix_forward,
-                                           encrypted_skey);
-
-    if (ret != stbox::stx_status::success) {
-      LOG(ERROR) << "error for encrypt_message: " << stbox::status_string(ret);
-      return ret;
-    }
-
-    stbox::bytes to_sign_msg = m_target_dian_pkey + m_target_enclave_hash;
-
-    stbox::bytes sig;
-    ret = ecc::sign_message(shu_skey, to_sign_msg, sig);
-    if (ret) {
-      LOG(ERROR) << "sign_message failed: " << stbox::status_string(ret);
-      return ret;
-    }
-*/
     // 3. encrypt result with shu pkey
     std::vector<stbox::bytes> batch;
     batch.push_back(result_var::m_result);

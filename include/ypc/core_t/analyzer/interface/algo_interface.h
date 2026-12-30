@@ -12,7 +12,9 @@
 #include "ypc/core_t/analyzer/var/result_var.h"
 #include "ypc/corecommon/allowance.h"
 #include "ypc/stbox/ebyte.h"
+#include "ypc/stbox/scope_guard.h"
 #include "ypc/stbox/stx_status.h"
+#include <cstring>
 
 namespace ypc {
 namespace internal {
@@ -52,6 +54,9 @@ class algo_interface<Crypto, DataSession, ParserT, Result, ModelT,
 
 protected:
   uint32_t parse_data_item_impl(const uint8_t *input_param, uint32_t len) {
+    if (input_param == nullptr && len > 0) {
+      return stbox::stx_status::invalid_parameter;
+    }
 #ifdef DEBUG
     LOG(INFO) << "start parse data";
 #endif
@@ -66,6 +71,16 @@ protected:
     stbox::bytes pkey4v = param.get<ntt::pkey>();
     stbox::bytes private_key;
     stbox::bytes dian_pkey;
+    stbox::bytes decrypted_param;
+    stbox::scope_guard _wipe_secrets([&private_key, &decrypted_param]() {
+      if (!private_key.empty()) {
+        memset_s(private_key.data(), private_key.size(), 0, private_key.size());
+      }
+      if (!decrypted_param.empty()) {
+        memset_s(decrypted_param.data(), decrypted_param.size(), 0,
+                 decrypted_param.size());
+      }
+    });
     auto ret = keymgr_interface_t::request_private_key_for_public_key(
         pkey4v, private_key, dian_pkey);
     if (ret != 0) {
@@ -75,7 +90,6 @@ protected:
 #ifdef DEBUG
     LOG(INFO) << "start decrypt param";
 #endif
-    stbox::bytes decrypted_param;
     auto param_data = param.get<ntt::param_data>();
 
     ret = ecc::decrypt_message_with_prefix(private_key, param_data,
@@ -111,6 +125,7 @@ protected:
 #ifdef DEBUG
     LOG(INFO) << "end parse ";
 #endif
+    request_key_var_t::wipe_request_private_key();
     request_key_var_t::m_pkey4v = std::move(pkey4v);
     request_key_var_t::m_private_key = std::move(private_key);
     encrypted_param_var::m_encrypted_param = std::move(param_data);
@@ -120,6 +135,7 @@ protected:
   }
 
   void reset_algo_state() {
+    request_key_var_t::wipe_request_private_key();
     request_key_var_t::m_pkey4v = stbox::bytes();
     request_key_var_t::m_private_key = stbox::bytes();
     encrypted_param_var::m_encrypted_param = stbox::bytes();
@@ -147,6 +163,9 @@ class algo_interface<Crypto, DataSession, ParserT, Result, ModelT,
 
 protected:
   uint32_t parse_data_item_impl(const uint8_t *input_param, uint32_t len) {
+    if (input_param == nullptr && len > 0) {
+      return stbox::stx_status::invalid_parameter;
+    }
 #ifdef DEBUG
     LOG(INFO) << "start parse data";
 #endif

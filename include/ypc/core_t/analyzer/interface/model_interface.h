@@ -7,7 +7,9 @@
 #include "ypc/corecommon/nt_cols.h"
 #include "ypc/corecommon/package.h"
 #include "ypc/stbox/ebyte.h"
+#include "ypc/stbox/scope_guard.h"
 #include "ypc/stbox/stx_status.h"
+#include <cstring>
 
 namespace ypc {
 namespace internal {
@@ -48,6 +50,16 @@ public:
 
     stbox::bytes private_key;
     stbox::bytes dian_pkey;
+    stbox::bytes decrypted_model;
+    stbox::scope_guard _wipe_secrets([&private_key, &decrypted_model]() {
+      if (!private_key.empty()) {
+        memset_s(private_key.data(), private_key.size(), 0, private_key.size());
+      }
+      if (!decrypted_model.empty()) {
+        memset_s(decrypted_model.data(), decrypted_model.size(), 0,
+                 decrypted_model.size());
+      }
+    });
     ret = keymgr_interface_t::request_private_key_for_public_key(
         mod.get<ntt::pkey>(), private_key, dian_pkey);
     if (ret != 0) {
@@ -56,7 +68,6 @@ public:
     }
 
     auto model_data = mod.get<ntt::model_data>();
-    stbox::bytes decrypted_model;
     ret = ecc::decrypt_message_with_prefix(
         private_key, model_data, decrypted_model,
         ypc::utc::crypto_prefix_arbitrary);

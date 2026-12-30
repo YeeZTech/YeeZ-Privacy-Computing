@@ -34,7 +34,6 @@ sgx_status_t SGX_CDECL next_data_batch(uint32_t *retval,
                                        const uint8_t *data_hash,
                                        uint32_t hash_size, uint8_t **data,
                                        uint32_t *len);
-sgx_status_t SGX_CDECL free_data_batch(uint8_t *data);
 sgx_status_t SGX_CDECL sgx_oc_cpuidex(int cpuinfo[4], int leaf, int subleaf);
 sgx_status_t SGX_CDECL sgx_thread_wait_untrusted_event_ocall(int *retval,
                                                              const void *self);
