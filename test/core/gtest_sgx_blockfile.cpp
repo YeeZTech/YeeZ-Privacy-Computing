@@ -29,14 +29,16 @@ public:
     return 0;
   }
 
-  inline std::shared_ptr<keymgr_sgx_module> keymgr() const { return m_keymgr; }
+  inline std::shared_ptr<ypc::keymgr_sgx_module> keymgr() const {
+    return m_keymgr;
+  }
 
   const ypc::bytes &result() const { return m_result; }
 
 protected:
   ypc::bytes m_result;
   std::shared_ptr<ypc::parser_sgx_module> m_parser;
-  std::shared_ptr<keymgr_sgx_module> m_keymgr;
+  std::shared_ptr<ypc::keymgr_sgx_module> m_keymgr;
 };
 
 uint32_t parser::parse(const std::string &enclave_path,
@@ -46,18 +48,14 @@ uint32_t parser::parse(const std::string &enclave_path,
       std::string(PROJECT_SOURCE_DIR) + std::string("/lib/keymgr.signed.so");
   m_parser =
       std::make_shared<ypc::parser_sgx_module>(parser_enclave_path.c_str());
-  m_keymgr = std::make_shared<keymgr_sgx_module>(keymgr_enclave_path.c_str());
+  m_keymgr =
+      std::make_shared<ypc::keymgr_sgx_module>(keymgr_enclave_path.c_str());
 
   LOG(INFO) << "initializing parser/keymgr module done";
 
-  auto ret = m_parser->init();
+  auto ret = m_parser->begin_parse_data_item();
   if (ret != stx_status::success) {
-    LOG(ERROR) << "init, got error: " << ypc::status_string(ret);
-    return ret;
-  }
-  ret = m_parser->init_parser();
-  if (ret != stx_status::success) {
-    LOG(ERROR) << "init_parser, got error: " << ypc::status_string(ret);
+    LOG(ERROR) << "begin_parse_data_item, got error: " << ypc::status_string(ret);
     return ret;
   }
 
@@ -71,6 +69,12 @@ uint32_t parser::parse(const std::string &enclave_path,
     return ret;
   }
 
+  ret = m_parser->end_parse_data_item();
+  if (ret != stx_status::success) {
+    LOG(ERROR) << "end_parse_data_item, got error: " << ypc::status_string(ret);
+    return ret;
+  }
+
   ypc::bytes res;
   ret = m_parser->get_analyze_result(res);
   if (ret != 0u) {
@@ -78,11 +82,6 @@ uint32_t parser::parse(const std::string &enclave_path,
     return ret;
   }
   m_result = res;
-
-  ret = m_parser->finalize();
-  if (ret != stx_status::success) {
-    LOG(ERROR) << "shutdown, got error: " << ypc::status_string(ret);
-  }
 
   return ypc::success;
 }
@@ -138,7 +137,7 @@ TEST(test_sgx_file, inside_blockfile) {
   LOG(INFO) << "ret: " << std::string((const char *)res.data(), res.size());
 }
 
-typedef ypc::blockfile<0x29384792, 16, 1024> bft;
+typedef ypc::blockfile<0x29384792, 1, 1024, 16> bft;
 
 TEST(test_sgx_file, blockfile_out_gen_read_in) {
   bft f;

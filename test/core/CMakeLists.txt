@@ -25,7 +25,7 @@ ${srcs}
 if(SGX_FOUND)
   target_include_directories(gtest_core PRIVATE "${SGX_INCLUDE_DIR}")
   target_link_directories(gtest_core PRIVATE "${SGX_LIBRARY_DIR}")
-  target_link_libraries(gtest_core keymgr_module)
+  target_link_libraries(gtest_core keymgr_module core_parser_module)
 endif()
 
 target_link_libraries(gtest_core common gtest core core_stdeth)

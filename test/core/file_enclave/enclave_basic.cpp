@@ -79,7 +79,7 @@ stbox::bytes test_m_data(FT &f, const char *name, size_t item_num,
   return data_hash;
 }
 
-typedef ypc::blockfile<0x29384792, 16, 1024> bft;
+typedef ypc::blockfile<0x29384792, 1, 1024, 16> bft;
 
 void test_1_data(const stbox::bytes &k) {
   bft f;

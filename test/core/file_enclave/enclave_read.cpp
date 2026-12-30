@@ -45,7 +45,7 @@ template <typename FT> stbox::bytes read_data(FT &f, const char *name) {
   return kdata_hash;
 }
 
-typedef ypc::blockfile<0x29384792, 16, 1024> bft;
+typedef ypc::blockfile<0x29384792, 1, 1024, 16> bft;
 
 class hello {
 public:
