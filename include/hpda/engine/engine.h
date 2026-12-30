@@ -15,6 +15,8 @@
 namespace hpda {
 class engine {
 public:
+  ~engine();
+
   //! Notice that one functor may add to engine multiple times, and it won't
   //! affect.
   void add_functor(functor *f);

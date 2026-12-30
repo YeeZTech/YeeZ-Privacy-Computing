@@ -18,7 +18,7 @@ public:
 
   inline void add_predecessor(functor *pred) { m_predecessors.push_back(pred); }
 
-  inline const std::vector<functor *> predecessors() const {
+  inline const std::vector<functor *> &predecessors() const {
     return m_predecessors;
   }
 

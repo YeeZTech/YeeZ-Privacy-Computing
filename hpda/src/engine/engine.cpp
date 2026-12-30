@@ -12,7 +12,24 @@ constexpr static uint32_t status_end = 3;
 
 namespace hpda {
 
+engine::~engine() {
+  for (auto *f : m_functors) {
+    if (f != nullptr && f->m_engine == this) {
+      f->m_engine = nullptr;
+    }
+  }
+  m_functors.clear();
+}
+
 void engine::add_functor(functor *f) {
+  if (f == nullptr) {
+    return;
+  }
+  for (const auto *existing : m_functors) {
+    if (existing == f) {
+      return;
+    }
+  }
   m_functors.push_back(f);
 }
 void engine::remove_functor(functor * f){
@@ -64,6 +81,7 @@ void engine::run() {
       for (auto input : f->predecessors()) {
         if (!input->has_value() && \
             input->m_status != status_to_p && \
+            input->m_status != status_p && \
             input->m_status != status_end) {
           to_process.push(input);
           input->m_status = status_to_p;
@@ -84,6 +102,7 @@ void engine::run() {
         for (auto input : f->predecessors()) {
           if (!input->has_value() && \
               input->m_status != status_end && \
+              input->m_status != status_p && \
               input->m_status != status_to_p) {
             to_process.push(input);
             input->m_status = status_to_p;
