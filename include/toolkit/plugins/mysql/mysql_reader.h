@@ -54,7 +54,7 @@ public:
   // {url: "xxx", username:"xxx", password:"xxx", dbname="xxx", table{name:"xx",
   // schema:[]}}
   typed_mysql_reader(const std::string &extra_param)
-      : m_extra_param(extra_param) {
+      : m_extra_param(extra_param), m_to_read_index(0) {
     boost::property_tree::ptree pt;
     boost::property_tree::json_parser::read_json(m_extra_param, pt);
 
@@ -111,7 +111,8 @@ public:
     }
 
     if (m_to_read_index >= m_all_items.size()) {
-      return -1;
+      // Return >0 to signal EOF to privacy_data_reader (negative means error).
+      return 1;
     }
     package_t v;
     assign_package<item_t>::to(v, m_all_items[m_to_read_index]);
@@ -185,31 +186,48 @@ protected:
     if (handle == nullptr) {                                                   \
       return -1;                                                               \
     }                                                                          \
-    auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);          \
-    return reader->reset_for_read();                                           \
+    try {                                                                      \
+      auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);        \
+      return reader->reset_for_read();                                         \
+    } catch (...) {                                                            \
+      return -1;                                                               \
+    }                                                                          \
   }                                                                            \
   int read_item_data(void *handle, char *buf, int *len) {                      \
     if (handle == nullptr) {                                                   \
       return -1;                                                               \
     }                                                                          \
-    auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);          \
-    return reader->read_item_data(buf, len);                                   \
+    try {                                                                      \
+      auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);        \
+      return reader->read_item_data(buf, len);                                 \
+    } catch (...) {                                                            \
+      return -1;                                                               \
+    }                                                                          \
   }                                                                            \
   int close_item_reader(void *handle) {                                        \
     if (handle == nullptr) {                                                   \
       return 0;                                                                \
     }                                                                          \
-    auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);          \
-    reader->close_item_reader();                                               \
-    delete reader;                                                             \
-    return 0;                                                                  \
+    try {                                                                      \
+      auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);        \
+      reader->close_item_reader();                                             \
+      delete reader;                                                           \
+      return 0;                                                                \
+    } catch (...) {                                                            \
+      return -1;                                                               \
+    }                                                                          \
   }                                                                            \
                                                                                \
   uint64_t get_item_number(void *handle) {                                     \
     if (handle == nullptr) {                                                   \
       return 0;                                                                \
     }                                                                          \
-    auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);          \
-    return static_cast<uint64_t>(reader->get_item_number());                   \
+    try {                                                                      \
+      auto *reader = static_cast<ypc::plugins::mysql_reader *>(handle);        \
+      int n = reader->get_item_number();                                       \
+      return n > 0 ? static_cast<uint64_t>(n) : 0;                             \
+    } catch (...) {                                                            \
+      return 0;                                                                \
+    }                                                                          \
   }
 

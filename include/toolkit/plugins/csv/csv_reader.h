@@ -36,6 +36,7 @@ namespace ypc {
 namespace plugins {
 class csv_reader {
 public:
+  virtual ~csv_reader() = default;
   virtual int reset_for_read() = 0;
   virtual int read_item_data(char *buf, int *len) = 0;
   virtual int close_item_reader() = 0;
@@ -80,6 +81,9 @@ public:
     m_reader.reset(new csv_reader_t(m_file_path, *m_stream));
   }
   virtual int reset_for_read() {
+    // Destroy csv_reader_t (and join its AsynchronousReader thread) BEFORE
+    // destroying m_stream to avoid concurrent UAF.
+    m_reader.reset();
     m_stream.reset(new std::ifstream(m_file_path));
     if (!m_stream->is_open()) {
       return -1;
@@ -96,6 +100,9 @@ public:
   }
 
   virtual int read_item_data(char *buf, int *len) {
+    if (!m_reader) {
+      return -1;
+    }
     typedef typename cast_obj_to_package<item_t>::type package_t;
     package_t v;
     bool rv = internal::assign_helper<item_t>::read_row(m_reader.get(), v);
@@ -104,18 +111,20 @@ public:
     }
     ff::net::marshaler lm(ff::net::marshaler::length_retriver);
     v.arch(lm);
-    const auto needed = static_cast<int>(lm.get_length());
+    const size_t needed_sz = lm.get_length();
+    if (needed_sz > static_cast<size_t>(INT32_MAX)) {
+      return -1;
+    }
+    const int needed = static_cast<int>(needed_sz);
     const int capacity = (len != nullptr) ? *len : needed;
     if (len != nullptr) {
       *len = needed;
     }
     if (buf != nullptr) {
-      // Treat *len as available buffer capacity when provided.
-      if (capacity < needed) {
-        // Caller buffer is too small; signal error without writing.
+      if (len == nullptr || capacity < needed) {
         return -1;
       }
-      ff::net::marshaler sm(buf, needed, ff::net::marshaler::serializer);
+      ff::net::marshaler sm(buf, needed_sz, ff::net::marshaler::serializer);
       v.arch(sm);
     }
     return 0;
@@ -146,32 +155,66 @@ protected:
 
 #define impl_csv_reader(type)                                                  \
   void *create_item_reader(const char *extra_param, int len) {                 \
+    if (extra_param == nullptr || len < 0) {                                   \
+      return nullptr;                                                          \
+    }                                                                          \
     try {                                                                      \
       ypc::plugins::csv_reader *reader =                                       \
-          new type(std::string(extra_param, len));                             \
+          new type(std::string(extra_param, static_cast<size_t>(len)));        \
       return reader;                                                           \
     } catch (const std::exception &e) {                                        \
       std::cout << "create_item_reader got exception: " << e.what()            \
                 << std::endl;                                                  \
       return nullptr;                                                          \
+    } catch (...) {                                                            \
+      return nullptr;                                                          \
     }                                                                          \
   }                                                                            \
   int reset_for_read(void *handle) {                                           \
-    ypc::plugins::csv_reader *reader = (ypc::plugins::csv_reader *)handle;     \
-    return reader->reset_for_read();                                           \
+    if (handle == nullptr) {                                                   \
+      return -1;                                                               \
+    }                                                                          \
+    try {                                                                      \
+      auto *reader = static_cast<ypc::plugins::csv_reader *>(handle);          \
+      return reader->reset_for_read();                                         \
+    } catch (...) {                                                            \
+      return -1;                                                               \
+    }                                                                          \
   }                                                                            \
   int read_item_data(void *handle, char *buf, int *len) {                      \
-    ypc::plugins::csv_reader *reader = (ypc::plugins::csv_reader *)handle;     \
-    return reader->read_item_data(buf, len);                                   \
+    if (handle == nullptr) {                                                   \
+      return -1;                                                               \
+    }                                                                          \
+    try {                                                                      \
+      auto *reader = static_cast<ypc::plugins::csv_reader *>(handle);          \
+      return reader->read_item_data(buf, len);                                 \
+    } catch (...) {                                                            \
+      return -1;                                                               \
+    }                                                                          \
   }                                                                            \
   int close_item_reader(void *handle) {                                        \
-    ypc::plugins::csv_reader *reader = (ypc::plugins::csv_reader *)handle;     \
-    reader->close_item_reader();                                               \
-    delete reader;                                                             \
-    return 0;                                                                  \
+    if (handle == nullptr) {                                                   \
+      return 0;                                                                \
+    }                                                                          \
+    try {                                                                      \
+      auto *reader = static_cast<ypc::plugins::csv_reader *>(handle);          \
+      reader->close_item_reader();                                             \
+      delete reader;                                                           \
+      return 0;                                                                \
+    } catch (...) {                                                            \
+      return -1;                                                               \
+    }                                                                          \
   }                                                                            \
                                                                                \
   uint64_t get_item_number(void *handle) {                                     \
-    ypc::plugins::csv_reader *reader = (ypc::plugins::csv_reader *)handle;     \
-    return reader->get_item_number();                                          \
+    if (handle == nullptr) {                                                   \
+      return 0;                                                                \
+    }                                                                          \
+    try {                                                                      \
+      auto *reader = static_cast<ypc::plugins::csv_reader *>(handle);          \
+      int n = reader->get_item_number();                                       \
+      return n > 0 ? static_cast<uint64_t>(n) : 0;                             \
+    } catch (...) {                                                            \
+      return 0;                                                                \
+    }                                                                          \
   }

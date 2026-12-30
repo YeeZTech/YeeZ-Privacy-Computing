@@ -35,6 +35,7 @@ int read_item_data(void *handle, char *buf, int *len) {
 
   std::string s;
   auto *is = static_cast<std::ifstream *>(handle);
+  const std::streampos saved_pos = (buf == nullptr) ? is->tellg() : std::streampos(0);
   if (!std::getline(*is, s)) {
     return 1;
   }
@@ -44,13 +45,17 @@ int read_item_data(void *handle, char *buf, int *len) {
   const int needed = static_cast<int>(s.size());
   const int capacity = *len;
   *len = needed;
-  if (buf != nullptr) {
-    if (capacity < needed) {
-      return -1;
-    }
-    if (needed > 0) {
-      memcpy(buf, s.data(), s.size());
-    }
+  if (buf == nullptr) {
+    // Restore stream position on length-query call so the line is not skipped.
+    is->clear();
+    is->seekg(saved_pos);
+    return 0;
+  }
+  if (capacity < needed) {
+    return -1;
+  }
+  if (needed > 0) {
+    memcpy(buf, s.data(), s.size());
   }
 
   return 0;
@@ -71,6 +76,7 @@ uint64_t get_item_number(void *handle) {
     return 0;
   }
   auto *is = static_cast<std::ifstream *>(handle);
+  is->clear();
   is->seekg(0, is->beg);
   uint64_t n = 0;
   std::string s = "s";

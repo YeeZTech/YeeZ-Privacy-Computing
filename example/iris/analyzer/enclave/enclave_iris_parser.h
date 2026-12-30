@@ -12,6 +12,7 @@
 #include <hpda/extractor/raw_data.h>
 #include <hpda/output/memory_output.h>
 #include <hpda/processor/processor_base.h>
+#include <cmath>
 #include <hpda/processor/transform/concat.h>
 
 namespace hpda {
@@ -34,7 +35,7 @@ template <> struct euclidean<iris_data_t, double> {
 };
 } // namespace hpda
 
-iris_data_t operator+(const iris_data_t &p1, const iris_data_t &p2) {
+inline iris_data_t operator+(const iris_data_t &p1, const iris_data_t &p2) {
   iris_data_t d;
   d.set<sepal_len>(p1.get<sepal_len>() + p2.get<sepal_len>());
   d.set<sepal_wid>(p1.get<sepal_wid>() + p2.get<sepal_wid>());
@@ -43,8 +44,11 @@ iris_data_t operator+(const iris_data_t &p1, const iris_data_t &p2) {
   return d;
 }
 
-iris_data_t operator/(const iris_data_t &p1, size_t v) {
+inline iris_data_t operator/(const iris_data_t &p1, size_t v) {
   iris_data_t d;
+  if (v == 0) {
+    return d;
+  }
   d.set<sepal_len>(p1.get<sepal_len>() / v);
   d.set<sepal_wid>(p1.get<sepal_wid>() / v);
   d.set<petal_len>(p1.get<petal_len>() / v);
@@ -68,11 +72,18 @@ public:
     }
 
     auto t = base::input_value();
-    m_data.get<iris_data>().set<sepal_len, sepal_wid, petal_len, petal_wid>(
-        t.get<sepal_len>(), t.get<sepal_wid>(), t.get<petal_len>(),
-        t.get<petal_wid>());
-    m_data.set<species>(t.get<species>());
     base::consume_input_value();
+    const double sl = t.get<sepal_len>();
+    const double sw = t.get<sepal_wid>();
+    const double pl = t.get<petal_len>();
+    const double pw = t.get<petal_wid>();
+    if (!std::isfinite(sl) || !std::isfinite(sw) || !std::isfinite(pl) ||
+        !std::isfinite(pw)) {
+      return false;
+    }
+    m_data.get<iris_data>().set<sepal_len, sepal_wid, petal_len, petal_wid>(
+        sl, sw, pl, pw);
+    m_data.set<species>(t.get<species>());
     return true;
   }
   virtual user_item_t output_value() { return m_data; }
