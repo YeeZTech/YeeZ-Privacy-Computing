@@ -103,30 +103,47 @@ stbox::stx_status verify_peer_enclave_trust(
     std::lock_guard<std::mutex> lock(g_policy_mutex);
     policy_snapshot = access_control_policy;
   }
+  std::shared_ptr<ypc::nt<stbox::bytes>::access_list_package_t> baseline_policy;
 #ifdef YPC_TRUSTED_APPLET_MRSIGNER
-  if (!policy_snapshot) {
+  {
     using ntt_local = ypc::nt<stbox::bytes>;
-    stbox::hex_bytes hex_signer(YPC_TRUSTED_APPLET_MRSIGNER);
-    stbox::bytes trusted_signer = hex_signer.as<stbox::bytes>();
+    stbox::bytes trusted_signer;
+    try {
+      stbox::hex_bytes hex_signer(YPC_TRUSTED_APPLET_MRSIGNER);
+      if (hex_signer.size() != 2 * sizeof(sgx_measurement_t)) {
+        LOG(ERROR) << "invalid YPC_TRUSTED_APPLET_MRSIGNER hex length";
+        return stbox::stx_status::enclave_trust_error;
+      }
+      trusted_signer = hex_signer.as<stbox::bytes>();
+    } catch (...) {
+      LOG(ERROR) << "invalid YPC_TRUSTED_APPLET_MRSIGNER hex";
+      return stbox::stx_status::enclave_trust_error;
+    }
     if (trusted_signer.size() != sizeof(sgx_measurement_t)) {
       LOG(ERROR) << "invalid YPC_TRUSTED_APPLET_MRSIGNER length";
       return stbox::stx_status::enclave_trust_error;
     }
-    auto default_policy = std::make_shared<ntt_local::access_list_package_t>();
-    default_policy->set<ntt_local::access_list_type>(
+    baseline_policy = std::make_shared<ntt_local::access_list_package_t>();
+    baseline_policy->set<ntt_local::access_list_type>(
         ypc::utc::access_policy_whitelist);
     ntt_local::access_item_t item;
     item.set<ntt_local::access_data_type>(ypc::utc::access_policy_signer);
     item.set<ntt_local::data>(trusted_signer);
     std::vector<ntt_local::access_item_t> list;
     list.push_back(item);
-    default_policy->set<ntt_local::access_list>(list);
-    policy_snapshot = default_policy;
+    baseline_policy->set<ntt_local::access_list>(list);
   }
 #endif
   constexpr int32_t kExpectedProdId = YPC_EXPECTED_APPLET_PROD_ID;
   constexpr auto kMinIsvSvn = static_cast<uint16_t>(YPC_MIN_APPLET_ISVSVN);
-  if (!ypc::is_certified_signer(peer_enclave_identity, policy_snapshot,
+  // Always enforce the compiled-in MRSIGNER (or self_signer) baseline first;
+  // host-supplied access_control_policy can only tighten (intersect) it.
+  if (!ypc::is_certified_signer(peer_enclave_identity, baseline_policy,
+                                kExpectedProdId, kMinIsvSvn)) {
+    return stbox::stx_status::enclave_trust_error;
+  }
+  if (policy_snapshot &&
+      !ypc::is_certified_signer(peer_enclave_identity, policy_snapshot,
                                 kExpectedProdId, kMinIsvSvn)) {
     return stbox::stx_status::enclave_trust_error;
   }
@@ -228,10 +245,19 @@ uint32_t load_and_check_key_pair(const uint8_t *pkey, uint32_t pkey_size,
   stbox::bytes expect_pkey;
   auto ret = ecc::generate_pkey_from_skey(skey, expect_pkey);
   if (ret != 0) {
+    if (!skey.empty()) {
+      memset_s(skey.data(), skey.size(), 0, skey.size());
+    }
+    skey = stbox::bytes();
     LOG(ERROR) << "generate_pkey_from_skey failed, exit code: " << ret;
-    return 1;
+    return ret;
   }
-  if (memcmp(expect_pkey.data(), pkey, expect_pkey.size()) != 0) {
+  if (expect_pkey.size() != pkey_size ||
+      memcmp(expect_pkey.data(), pkey, expect_pkey.size()) != 0) {
+    if (!skey.empty()) {
+      memset_s(skey.data(), skey.size(), 0, skey.size());
+    }
+    skey = stbox::bytes();
     return stbox::stx_status::kmgr_pkey_skey_mismatch;
   }
   return stbox::stx_status::success;
@@ -274,8 +300,17 @@ uint32_t forward_private_key(const uint8_t *encrypted_private_key,
     return se_ret;
   }
 
+  if (cipher_size !=
+      ecc::get_encrypt_message_size_with_prefix(ecc::get_private_key_size())) {
+    LOG(ERROR) << "invalid encrypted_private_key cipher_size: " << cipher_size;
+    return stbox::stx_status::ecc_invalid_skey_size;
+  }
   uint32_t decrypted_size =
       ecc::get_decrypt_message_size_with_prefix(cipher_size);
+  if (decrypted_size != ecc::get_private_key_size()) {
+    LOG(ERROR) << "invalid decrypted private key size: " << decrypted_size;
+    return stbox::stx_status::ecc_invalid_skey_size;
+  }
   forward_skey = stbox::bytes(decrypted_size);
   se_ret = (sgx_status_t)ecc::decrypt_message_with_prefix(
       skey.data(), skey.size(), encrypted_private_key, cipher_size,

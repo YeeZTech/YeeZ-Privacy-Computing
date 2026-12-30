@@ -2,6 +2,7 @@
 #include "ypc/common/access_policy.h"
 #include "ypc/stbox/tsgx/log.h"
 #include "ypc/stbox/tsgx/util.h"
+#include <limits>
 
 //#define RESPONDER_PRODID 1
 
@@ -21,6 +22,11 @@ bool is_certified_signer(
     return false;
   }
 
+  if (expected_prod_id >
+      static_cast<int32_t>(std::numeric_limits<uint16_t>::max())) {
+    LOG(ERROR) << "invalid expected_prod_id: " << expected_prod_id;
+    return false;
+  }
   if (expected_prod_id >= 0 &&
       peer_enclave_identity->isv_prod_id !=
           static_cast<uint16_t>(expected_prod_id)) {
@@ -71,15 +77,17 @@ bool is_certified_signer(
     for (const auto &item : list) {
       auto t = item.get<ntt::access_data_type>();
       auto d = item.get<ntt::data>();
+      if (d.size() != sizeof(sgx_measurement_t)) {
+        LOG(ERROR) << "invalid whitelist entry measurement size: " << d.size();
+        return false;
+      }
       if (t == ypc::utc::access_policy_enclave) {
-        if (d.size() == sizeof(sgx_measurement_t) &&
-            0 == memcmp((uint8_t *)&peer_enclave_identity->mr_enclave, d.data(),
+        if (0 == memcmp((uint8_t *)&peer_enclave_identity->mr_enclave, d.data(),
                         sizeof(sgx_measurement_t))) {
           return true;
         }
       } else if (t == ypc::utc::access_policy_signer) {
-        if (d.size() == sizeof(sgx_measurement_t) &&
-            0 == memcmp((uint8_t *)&peer_enclave_identity->mr_signer, d.data(),
+        if (0 == memcmp((uint8_t *)&peer_enclave_identity->mr_signer, d.data(),
                         sizeof(sgx_measurement_t))) {
           return true;
         }
@@ -99,16 +107,18 @@ bool is_certified_signer(
     for (const auto &item : list) {
       auto t = item.get<ntt::access_data_type>();
       auto d = item.get<ntt::data>();
+      if (d.size() != sizeof(sgx_measurement_t)) {
+        LOG(ERROR) << "invalid blacklist entry measurement size: " << d.size();
+        return false;
+      }
       if (t == ypc::utc::access_policy_enclave) {
-        if (d.size() == sizeof(sgx_measurement_t) &&
-            0 == memcmp((uint8_t *)&peer_enclave_identity->mr_enclave, d.data(),
+        if (0 == memcmp((uint8_t *)&peer_enclave_identity->mr_enclave, d.data(),
                         sizeof(sgx_measurement_t))) {
           LOG(ERROR) << "found enclave in blacklist";
           return false;
         }
       } else if (t == ypc::utc::access_policy_signer) {
-        if (d.size() == sizeof(sgx_measurement_t) &&
-            0 == memcmp((uint8_t *)&peer_enclave_identity->mr_signer, d.data(),
+        if (0 == memcmp((uint8_t *)&peer_enclave_identity->mr_signer, d.data(),
                         sizeof(sgx_measurement_t))) {
           LOG(ERROR) << "found enclave in blacklist";
           return false;
