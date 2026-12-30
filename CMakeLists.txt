@@ -3,7 +3,7 @@
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.15)
 project(YPC VERSION 0.6.0)
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
@@ -73,8 +73,8 @@ else()
 endif()
 
 # C-10: Host binary and shared library linker/compiler hardening
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fstack-protector-strong")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fstack-protector-strong")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fstack-protector-strong -Wall -Wformat -Wformat-security -Wno-unused-parameter")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fstack-protector-strong -Wall -Wformat -Wformat-security -Wno-unused-parameter")
 if(NOT SGX_MODE STREQUAL "Debug")
   set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -D_FORTIFY_SOURCE=2")
   set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -D_FORTIFY_SOURCE=2")
@@ -217,6 +217,12 @@ message(STATUS "--------SGX_HW: " ${SGX_HW})
 add_subdirectory(vendor/pybind11)
 
 if(SGX_MODE STREQUAL "Debug")
+  option(YPC_BUILD_TESTS "Build unit tests" ON)
+else()
+  option(YPC_BUILD_TESTS "Build unit tests" OFF)
+endif()
+
+if(YPC_BUILD_TESTS)
   include(GTest)
   enable_testing()
 endif()
@@ -227,13 +233,12 @@ if(SGX_FOUND)
 add_subdirectory(example)
 endif()
 
-if(SGX_MODE STREQUAL "Debug")
-  add_subdirectory(test)
-endif()
-
 Doxygen(${PROJECT_SOURCE_DIR})
 
 add_subdirectory(toolkit)
+if(YPC_BUILD_TESTS)
+  add_subdirectory(test)
+endif()
 add_subdirectory(test/integrate)
 
 install(

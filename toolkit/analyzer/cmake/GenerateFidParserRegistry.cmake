@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.15)
 
 function(_fid_json_escape input output)
   string(REPLACE "\\" "\\\\" value "${input}")
@@ -34,10 +34,27 @@ function(_fid_sign_registry_fragment target_file sign_key)
   endif()
   if(key_text MATCHES "ED25519|ED448")
     execute_process(
-      COMMAND "${FID_OPENSSL_EXECUTABLE}" pkeyutl -sign -rawin
-        -inkey "${sign_key}" -in "${target_file}" -out "${sig_temp}"
-      RESULT_VARIABLE sign_result
-      ERROR_VARIABLE sign_error)
+      COMMAND "${FID_OPENSSL_EXECUTABLE}" pkeyutl -help
+      OUTPUT_VARIABLE pkeyutl_help
+      ERROR_VARIABLE pkeyutl_help_err)
+    if("${pkeyutl_help}${pkeyutl_help_err}" MATCHES "-rawin")
+      execute_process(
+        COMMAND "${FID_OPENSSL_EXECUTABLE}" pkeyutl -sign -rawin
+          -inkey "${sign_key}" -in "${target_file}" -out "${sig_temp}"
+        RESULT_VARIABLE sign_result
+        ERROR_VARIABLE sign_error)
+    else()
+      find_program(FID_PYTHON3_EXECUTABLE NAMES python3)
+      if(NOT FID_PYTHON3_EXECUTABLE)
+        message(FATAL_ERROR "python3 is required to sign Ed25519/Ed448 fragments with OpenSSL < 3.0")
+      endif()
+      execute_process(
+        COMMAND "${FID_PYTHON3_EXECUTABLE}" -c
+          "import ctypes,ctypes.util,sys; lib=ctypes.CDLL(ctypes.util.find_library('crypto') or 'libcrypto.so.1.1'); lib.BIO_new_mem_buf.argtypes=[ctypes.c_void_p,ctypes.c_int]; lib.BIO_new_mem_buf.restype=ctypes.c_void_p; lib.BIO_free.argtypes=[ctypes.c_void_p]; lib.PEM_read_bio_PrivateKey.argtypes=[ctypes.c_void_p]*4; lib.PEM_read_bio_PrivateKey.restype=ctypes.c_void_p; lib.EVP_PKEY_free.argtypes=[ctypes.c_void_p]; lib.EVP_MD_CTX_new.restype=ctypes.c_void_p; lib.EVP_MD_CTX_free.argtypes=[ctypes.c_void_p]; lib.EVP_DigestSignInit.argtypes=[ctypes.c_void_p]*5; lib.EVP_DigestSignInit.restype=ctypes.c_int; lib.EVP_DigestSign.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.POINTER(ctypes.c_size_t),ctypes.c_void_p,ctypes.c_size_t]; lib.EVP_DigestSign.restype=ctypes.c_int; pem=open(sys.argv[1],'rb').read(); data=open(sys.argv[2],'rb').read(); bio=lib.BIO_new_mem_buf(pem,len(pem)); pkey=lib.PEM_read_bio_PrivateKey(bio,None,None,None); lib.BIO_free(bio); assert pkey; ctx=lib.EVP_MD_CTX_new(); assert lib.EVP_DigestSignInit(ctx,None,None,None,pkey)==1; n=ctypes.c_size_t(0); assert lib.EVP_DigestSign(ctx,None,ctypes.byref(n),data,len(data))==1; buf=ctypes.create_string_buffer(n.value); assert lib.EVP_DigestSign(ctx,buf,ctypes.byref(n),data,len(data))==1; open(sys.argv[3],'wb').write(buf.raw[:n.value]); lib.EVP_MD_CTX_free(ctx); lib.EVP_PKEY_free(pkey)"
+          "${sign_key}" "${target_file}" "${sig_temp}"
+        RESULT_VARIABLE sign_result
+        ERROR_VARIABLE sign_error)
+    endif()
   else()
     execute_process(
       COMMAND "${FID_OPENSSL_EXECUTABLE}" dgst -sha256

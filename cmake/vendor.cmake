@@ -19,14 +19,21 @@ if(NOT EXISTS "${PROJECT_SOURCE_DIR}/vendor/fflib/CMakeLists.txt")
 endif()
 
 if(EXISTS "${PROJECT_SOURCE_DIR}/vendor/fflib/CMakeLists.txt")
-  #add_subdirectory("${PROJECT_SOURCE_DIR}/vendor/fflib/")
   if(NOT EXISTS ${PROJECT_SOURCE_DIR}/vendor/fflib/lib/)
     file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/vendor/fflib/build/)
     execute_process(COMMAND ${CMAKE_COMMAND} -B ./build
-      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/vendor/fflib/)
+      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/vendor/fflib/
+      RESULT_VARIABLE FF_CONFIG_RESULT)
+    if(NOT FF_CONFIG_RESULT EQUAL "0")
+      message(FATAL_ERROR "fflib cmake configure failed with exit code ${FF_CONFIG_RESULT}")
+    endif()
 
     execute_process(COMMAND ${CMAKE_COMMAND} --build ./build
-      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/vendor/fflib/)
+      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/vendor/fflib/
+      RESULT_VARIABLE FF_BUILD_RESULT)
+    if(NOT FF_BUILD_RESULT EQUAL "0")
+      message(FATAL_ERROR "fflib build failed with exit code ${FF_BUILD_RESULT}")
+    endif()
   endif()
 endif()
 

@@ -1,8 +1,15 @@
 ---
 WarningsAsErrors: '*'
-HeaderFilterRegex: 'include/ypc/.*(?<!\keccak\.h)$'
+HeaderFilterRegex: ''
 FormatStyle: file
 Checks: '-*,
+    bugprone-assert-side-effect,
+    bugprone-dangling-handle,
+    bugprone-infinite-loop,
+    bugprone-string-constructor,
+    bugprone-suspicious-memset-usage,
+    bugprone-unused-raii,
+    bugprone-use-after-move,
     hicpp-use-auto,
     hicpp-move-const-arg,
     hicpp-deprecated-headers,
