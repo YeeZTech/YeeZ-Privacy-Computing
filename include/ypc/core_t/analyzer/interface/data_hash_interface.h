@@ -4,6 +4,9 @@
 #include "ypc/core_t/analyzer/var/data_source_var.h"
 #include "ypc/stbox/ebyte.h"
 #include "ypc/stbox/stx_status.h"
+#include <algorithm>
+#include <cstring>
+#include <vector>
 
 namespace ypc {
 namespace internal {
@@ -14,22 +17,28 @@ class data_hash_interface : virtual public data_hash_var,
                             virtual public data_source_var<DataSession> {
 protected:
   void set_data_hash() {
-    stbox::bytes joint_bytes;
     std::vector<stbox::bytes> rs;
+    rs.reserve(data_source_var<DataSession>::m_datasource.size());
+    size_t total_size = 0;
     for (const auto &ds : data_source_var<DataSession>::m_datasource) {
       if (ds == nullptr) {
         throw std::runtime_error("null data source in set_data_hash");
       }
       rs.push_back(ds->data_hash());
+      total_size += rs.back().size();
     }
 
     std::sort(
         rs.begin(), rs.end(),
         [](const stbox::bytes &a, const stbox::bytes &b) { return a > b; });
-    // rs.erase(std::unique(rs.begin(), rs.end()), rs.end());
 
-    for (uint32_t i = 0; i < rs.size(); ++i) {
-      joint_bytes += rs[i];
+    stbox::bytes joint_bytes(total_size);
+    size_t offset = 0;
+    for (const auto &r : rs) {
+      if (!r.empty()) {
+        std::memcpy(joint_bytes.data() + offset, r.data(), r.size());
+        offset += r.size();
+      }
     }
 
     if (Crypto::hash_256(joint_bytes, data_hash_var::m_data_hash) != 0) {

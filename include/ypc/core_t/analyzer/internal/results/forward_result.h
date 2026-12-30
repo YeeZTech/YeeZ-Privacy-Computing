@@ -9,6 +9,7 @@
 #include "ypc/core_t/analyzer/var/result_var.h"
 #include "ypc/stbox/ebyte.h"
 #include "ypc/stbox/stx_status.h"
+#include <cstring>
 
 namespace ypc {
 namespace internal {
@@ -33,7 +34,7 @@ public:
 
     // 1. get internal public key (private key stays inside internal_key_var)
     stbox::bytes shu_pkey = internal_key_t::get_internal_public_key();
-    // 3. encrypt result with shu pkey
+    // 2. encrypt result with shu pkey
     std::vector<stbox::bytes> batch;
     batch.push_back(result_var::m_result);
     auto pb = make_bytes<stbox::bytes>::for_package<ntt::batch_data_pkg_t,
@@ -47,11 +48,7 @@ public:
       return ret;
     }
 
-    // For safety, we may generate allowance for the encrypted result.
-    // Yet, we ignore this since shu_skey is one-time generation.
-
-    // 4. generate hash
-
+    // 3. generate hash
     stbox::bytes data_hash;
     ret = ecc::hash_256(stbox::bytes("Fidelius"), data_hash);
     if (ret != stbox::stx_status::success) {
@@ -65,14 +62,9 @@ public:
       return ret;
     }
 
-    ///
     ntt::forward_result_t result;
-    ntt::shu_info_t shu =
-        internal_key_t::forward_internal_key(m_target_dian_pkey, m_target_enclave_hash);
-
-    // shu.set<ntt::pkey, ntt::encrypted_shu_skey, ntt::shu_forward_signature,
-    // ntt::enclave_hash>(shu_pkey, encrypted_skey, sig,
-    // m_target_enclave_hash);
+    ntt::shu_info_t shu = internal_key_t::forward_internal_key(
+        m_target_dian_pkey, m_target_enclave_hash);
     result.set<ntt::shu_info>(shu);
     result.set<ntt::data_hash>(data_hash);
     result.set<ntt::encrypted_result>(m_encrypted_result_str);
@@ -101,8 +93,6 @@ public:
   void reset_result() {
     result_var::reset_result_var();
     m_encrypted_result_str = stbox::bytes();
-    m_cost_signature_str = stbox::bytes();
-    m_result_signature_str = stbox::bytes();
     m_target_enclave_hash = stbox::bytes();
     m_target_dian_pkey = stbox::bytes();
     m_result_bytes = stbox::bytes();
@@ -110,12 +100,8 @@ public:
 
 protected:
   stbox::bytes m_encrypted_result_str;
-  stbox::bytes m_cost_signature_str;
-  stbox::bytes m_result_signature_str;
-
   stbox::bytes m_target_enclave_hash;
   stbox::bytes m_target_dian_pkey;
-
   stbox::bytes m_result_bytes;
 };
 } // namespace internal

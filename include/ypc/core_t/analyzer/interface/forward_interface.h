@@ -30,12 +30,18 @@ class forward_interface<Crypto, forward_result<Crypto>>
 public:
   typedef nt<stbox::bytes> ntt;
   uint32_t set_forward_target_info(const ntt::param_t &param) {
-    auto param_data = param.get<ntt::param_data>();
+    auto forward_info = param.get<ntt::forward>();
+    auto allow = forward_info.get<ntt::encrypted_sig>();
+    if (allow.empty()) {
+      LOG(WARNING) << "check_forward_allowance failed: empty signature";
+      return stbox::stx_status::forward_allowance_invalid;
+    }
 
+    auto param_data = param.get<ntt::param_data>();
     stbox::bytes pkey4v = param.get<ntt::pkey>();
     stbox::bytes private_key;
     stbox::scope_guard _wipe_pk([&private_key]() {
-      if (!private_key.empty()) {
+      if (!private_key.empty() && private_key.data() != nullptr) {
         memset_s(private_key.data(), private_key.size(), 0, private_key.size());
       }
     });
@@ -47,8 +53,6 @@ public:
       return ret;
     }
 
-    auto forward_info = param.get<ntt::forward>();
-
 #ifdef YPC_SIGNATURE_PROTOCOL_V2
     auto to_check_data = ypc::utc::domain_message<stbox::bytes>(
         ypc::utc::kDomainRelayV2,
@@ -59,7 +63,6 @@ public:
                          dian_pkey + forward_info.get<ntt::enclave_hash>() +
                          forward_info.get<ntt::pkey>();
 #endif
-    auto allow = forward_info.get<ntt::encrypted_sig>();
     ret = allowance<Crypto>::check(private_key, to_check_data, allow);
     if (ret) {
       LOG(WARNING) << "check_forward_allowance failed: "

@@ -282,29 +282,4 @@ private:
   bool m_model_ready = false;
 };
 
-// template <typename ParserT>
-// using onchain_classical =
-// algo_wrapper<sealed_data_stream, ParserT, onchain_result>;
-
-// template <typename ParserT>
-// using offchain_classical =
-// algo_wrapper<sealed_data_stream, ParserT, offchain_result>;
-
-// template <typename ParserT>
-// using multi_hosting_data_onchain =
-// algo_wrapper<multi_data_stream, ParserT, onchain_result>;
-
-// template <typename ParserT>
-// using multi_hosting_data_offchain =
-// algo_wrapper<multi_data_stream, ParserT, offchain_result>;
-
-//// template <typename ParserT>
-//// using multi_dist_data_onchain = algo_wrapper
-// template <typename ParserT, typename ModelT>
-// using local_parser =
-// algo_wrapper<raw_data_stream, ParserT, local_result, ModelT>;
-
-// template <typename ParserT, typename ModelT>
-// using local_parser =
-// algo_wrapper<raw_data_stream, ParserT, offchain_result, ModelT>;
 } // namespace ypc

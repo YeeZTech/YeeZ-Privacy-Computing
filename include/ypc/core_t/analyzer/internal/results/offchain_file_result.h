@@ -122,7 +122,21 @@ public:
                m_encrypted_param + m_data_hash + cost_gas_str + m_enclave_hash;
 #endif
     status = crypto::sign_message(m_private_key, msg, m_result_signature_str);
-    return static_cast<uint32_t>(status);
+    if (status != stbox::stx_status::success) {
+      return static_cast<uint32_t>(status);
+    }
+
+    auto out_pkg = get_result_pkg();
+    ff::net::marshaler lm(ff::net::marshaler::length_retriver);
+    out_pkg.arch(lm);
+    m_result_bytes = stbox::bytes(lm.get_length());
+    if (!m_result_bytes.empty()) {
+      ff::net::marshaler ld(reinterpret_cast<char *>(m_result_bytes.data()),
+                            m_result_bytes.size(),
+                            ff::net::marshaler::serializer);
+      out_pkg.arch(ld);
+    }
+    return stbox::stx_status::success;
   }
 
   nt<stbox::bytes>::offchain_result_package_t get_result_pkg() {
@@ -138,17 +152,15 @@ public:
   }
 
   uint32_t get_analyze_result(uint8_t *result, uint32_t size) {
-    auto pkg = get_result_pkg();
-    ff::net::marshaler lm(ff::net::marshaler::length_retriver);
-    pkg.arch(lm);
-    if (size != lm.get_length()) {
+    if (size != m_result_bytes.size()) {
       return stbox::stx_status::out_buffer_length_error;
     }
     if (size > 0 && result == nullptr) {
       return stbox::stx_status::invalid_parameter;
     }
-    ff::net::marshaler ld((char *)result, size, ff::net::marshaler::serializer);
-    pkg.arch(ld);
+    if (size > 0) {
+      memcpy(result, m_result_bytes.data(), size);
+    }
     return stbox::stx_status::success;
   }
 
@@ -160,14 +172,10 @@ public:
     m_encrypted_result_hash = stbox::bytes();
     m_cost_signature_str = stbox::bytes();
     m_result_signature_str = stbox::bytes();
+    m_result_bytes = stbox::bytes();
   }
 
-  uint32_t get_analyze_result_size() {
-    auto pkg = get_result_pkg();
-    ff::net::marshaler lm(ff::net::marshaler::length_retriver);
-    pkg.arch(lm);
-    return lm.get_length();
-  }
+  uint32_t get_analyze_result_size() { return m_result_bytes.size(); }
 
 protected:
   stbox::bytes m_encrypted_tmp_skey;
@@ -176,6 +184,7 @@ protected:
   stbox::bytes m_encrypted_result_hash;
   stbox::bytes m_cost_signature_str;
   stbox::bytes m_result_signature_str;
+  stbox::bytes m_result_bytes;
 };
 } // namespace internal
 template <typename Crypto>

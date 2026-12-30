@@ -1,14 +1,11 @@
 #pragma once
 #include "hpda/processor/processor_base.h"
-#include "ypc/core_t/analyzer/ntpackage_item_parser.h"
 #include "ypc/corecommon/nt_cols.h"
-//#include "ypc_t/ecommon/package.h"
+#include "ypc/corecommon/ntpackage_item_parser.h"
 #include <ff/util/ntobject.h>
 
 namespace ypc {
 
-// using bytes = ::stbox::bytes;
-// typedef ::ff::util::ntobject<nt<bytes>::data> data_source_output_t;
 template <typename BytesType, typename NTObj>
 class to_type : public ::hpda::processor::internal::processor_base<
                     ::ff::util::ntobject<typename nt<BytesType>::data>, NTObj> {
@@ -32,7 +29,6 @@ public:
     const BytesType &data =
         base::input_value().template get<typename ntt::data>();
     try {
-
       m_data = ntpackage_item_parser<typename BytesType::byte_t, NTObj>::parser(
           data.data(), data.size());
     } catch (const std::exception &) {

@@ -13,6 +13,7 @@ protected:
     m_cost_gas = 0;
   }
   stbox::bytes m_result;
+  // Reserved for future gas metering; currently always signed as 0.
   uint64_t m_cost_gas = 0;
 };
 } // namespace internal
