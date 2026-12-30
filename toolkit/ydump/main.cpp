@@ -32,12 +32,12 @@ boost::program_options::variables_map parse_command_line(int argc,
 
   if (vm.count("help") != 0u) {
     std::cout << all << std::endl;
-    exit(-1);
+    exit(0);
   }
 
   if (vm.count("version") != 0u) {
     std::cout << ypc::get_ypc_version() << std::endl;
-    exit(-1);
+    exit(0);
   }
 
   return vm;
@@ -82,14 +82,19 @@ int main(int argc, char *argv[]) {
   ypc::bytes enclave_hash;
   if (etype == "parser") {
     ypc::parser_sgx_module mod(enclave_path.c_str());
-    mod.get_enclave_hash(enclave_hash);
+    const uint32_t ret = mod.get_enclave_hash(enclave_hash);
+    if (ret != 0u || enclave_hash.empty()) {
+      std::cerr << "get_enclave_hash failed: " << ret << std::endl;
+      return -1;
+    }
 
     uint32_t parser_type = mod.get_parser_type();
     get_enclave_type(parser_type, result);
-    // enclave_hash = ypc::bytes(_enclave_hash.data(), _enclave_hash.size());
+  } else {
+    std::cerr << "unsupported --enclave-type: '" << etype
+              << "' (currently only 'parser' is supported)" << std::endl;
+    return -1;
   }
-  // TODO we should support other types, and more info here, like version,
-  // signer
 
   std::stringstream ss;
   ss << enclave_hash.as<ypc::hex_bytes>();

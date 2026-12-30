@@ -12,6 +12,14 @@ dian_pkey=$1
 ypc_install_dir=$2
 dcap_url=$3
 
+case "$dcap_url" in
+  https://*) ;;
+  *)
+    echo "Refusing non-HTTPS DCAP_SERVICE_URL: ${dcap_url}" >&2
+    exit 1
+    ;;
+esac
+
 # 1. generate quote
 dianshu_key_verify="${ypc_install_dir}/bin/dianshu_key_verify"
 if [ ! -x "$dianshu_key_verify" ]; then
@@ -28,7 +36,13 @@ echo ""
 echo "Generate quote..."
 "$dianshu_key_verify" --pkey "$dian_pkey" --output "$quote_file"
 
-# 2. verify quote
+# 2. verify quote (let curl set multipart/form-data Content-Type with boundary)
 echo ""
 echo "Verify quote..."
-curl -fsS -X POST -H "Content-Type:multipart/form-data" -F "quote=@${quote_file}" -- "$dcap_url"
+resp=$(curl -fsS --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 \
+  -X POST -F "quote=@${quote_file}" -- "$dcap_url")
+if [ -z "$resp" ]; then
+  echo "Empty response from DCAP verification service" >&2
+  exit 1
+fi
+printf '%s\n' "$resp"

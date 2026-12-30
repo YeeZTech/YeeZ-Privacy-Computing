@@ -5,7 +5,29 @@
 #include "ypc/terminus/single_data_onchain_result.h"
 
 #include <pybind11/pybind11.h>
+#include <stdexcept>
 namespace py = pybind11;
+
+namespace {
+void secure_wipe(void *ptr, size_t len) {
+  if (ptr == nullptr || len == 0) {
+    return;
+  }
+  auto *p = static_cast<volatile uint8_t *>(ptr);
+  for (size_t i = 0; i < len; ++i) {
+    p[i] = 0;
+  }
+}
+
+ypc::bytes cast_py_bytes(const py::bytes &p) {
+  std::string b = std::string(p);
+  ypc::bytes out(b.data(), b.size());
+  if (!b.empty()) {
+    secure_wipe(&b[0], b.size());
+  }
+  return out;
+}
+} // namespace
 
 enum crypto_pack_type { intel_sgx_and_eth, chinese_sm };
 enum crypto_prefix_type {
@@ -13,14 +35,9 @@ enum crypto_prefix_type {
   arbitrary = ypc::utc::crypto_prefix_arbitrary
 };
 
-auto cast = [](const py::bytes &p) -> ypc::bytes {
-  std::string b = std::string(p);
-  ypc::bytes sk(b.c_str(), b.size());
-  return sk;
-};
 class crypto_pack_wrapper {
 public:
-  crypto_pack_wrapper(crypto_pack_type cpt) : m_type(cpt) {
+  explicit crypto_pack_wrapper(crypto_pack_type cpt) : m_type(cpt) {
     switch (cpt) {
     case crypto_pack_type::intel_sgx_and_eth:
       m_crypto = ypc::terminus::intel_sgx_and_eth_compatible();
@@ -35,58 +52,54 @@ public:
 
   py::bytes gen_ecc_private_key() {
     auto s = m_crypto->gen_ecc_private_key();
-    return py::bytes((const char *)s.data(), s.size());
+    py::bytes res(reinterpret_cast<const char *>(s.data()), s.size());
+    secure_wipe(s.data(), s.size());
+    return res;
   }
+
   py::bytes gen_ecc_public_key_from_private_key(const py::bytes &private_key) {
-    std::string b = std::string(private_key);
-    ypc::bytes sk(b.c_str(), b.size());
+    ypc::bytes sk = cast_py_bytes(private_key);
     auto s = m_crypto->gen_ecc_public_key_from_private_key(sk);
-    return py::bytes((const char *)s.data(), s.size());
+    secure_wipe(sk.data(), sk.size());
+    return py::bytes(reinterpret_cast<const char *>(s.data()), s.size());
   }
+
   py::bytes hash_256(const py::bytes &msg) {
-    std::string b = std::string(msg);
-    ypc::bytes m(b.c_str(), b.size());
+    ypc::bytes m = cast_py_bytes(msg);
     auto s = m_crypto->hash_256(m);
-    return py::bytes((const char *)s.data(), s.size());
+    return py::bytes(reinterpret_cast<const char *>(s.data()), s.size());
   }
 
   py::bytes encrypt(const py::bytes &msg, const py::bytes &public_key,
                     uint32_t prefix) {
-    std::string a(msg);
-    std::string b(public_key);
-    ypc::bytes m(a.c_str(), a.size());
-    ypc::bytes k(b.c_str(), b.size());
+    ypc::bytes m = cast_py_bytes(msg);
+    ypc::bytes k = cast_py_bytes(public_key);
     auto s = m_crypto->ecc_encrypt(m, k, prefix);
-    return py::bytes((const char *)s.data(), s.size());
+    return py::bytes(reinterpret_cast<const char *>(s.data()), s.size());
   }
 
   py::bytes decrypt(const py::bytes &msg, const py::bytes &private_key,
                     uint32_t prefix) {
-    std::string a(msg);
-    std::string b(private_key);
-    ypc::bytes m(a.c_str(), a.size());
-    ypc::bytes k(b.c_str(), b.size());
+    ypc::bytes m = cast_py_bytes(msg);
+    ypc::bytes k = cast_py_bytes(private_key);
     auto s = m_crypto->ecc_decrypt(m, k, prefix);
-    return py::bytes((const char *)s.data(), s.size());
+    secure_wipe(k.data(), k.size());
+    return py::bytes(reinterpret_cast<const char *>(s.data()), s.size());
   }
 
   py::bytes sign(const py::bytes &msg, const py::bytes &private_key) {
-    std::string a(msg);
-    std::string b(private_key);
-    ypc::bytes m(a.c_str(), a.size());
-    ypc::bytes k(b.c_str(), b.size());
+    ypc::bytes m = cast_py_bytes(msg);
+    ypc::bytes k = cast_py_bytes(private_key);
     auto s = m_crypto->sign_message(m, k);
-    return py::bytes((const char *)s.data(), s.size());
+    secure_wipe(k.data(), k.size());
+    return py::bytes(reinterpret_cast<const char *>(s.data()), s.size());
   }
 
   bool verify_sig(const py::bytes &sig, const py::bytes &msg,
                   const py::bytes &public_key) {
-    std::string a(msg);
-    std::string b(public_key);
-    std::string c(sig);
-    ypc::bytes m(a.c_str(), a.size());
-    ypc::bytes k(b.c_str(), b.size());
-    ypc::bytes s(c.c_str(), c.size());
+    ypc::bytes m = cast_py_bytes(msg);
+    ypc::bytes k = cast_py_bytes(public_key);
+    ypc::bytes s = cast_py_bytes(sig);
     return m_crypto->verify_message_signature(s, m, k);
   }
 
@@ -96,37 +109,53 @@ protected:
   crypto_pack_type m_type;
 };
 
+namespace {
+ypc::terminus::crypto_pack *
+require_crypto_pack(const std::shared_ptr<crypto_pack_wrapper> &crypto) {
+  if (!crypto || !crypto->m_crypto) {
+    throw std::invalid_argument("crypto pack must not be None");
+  }
+  return crypto->m_crypto.get();
+}
+} // namespace
+
 class enclave_interaction_wrapper {
 public:
   typedef struct _forward {
     inline _forward(const ypc::bytes &_encrypted_skey,
                     const ypc::bytes &_signature)
-        : encrypted_skey((const char *)_encrypted_skey.data(),
+        : encrypted_skey(reinterpret_cast<const char *>(_encrypted_skey.data()),
                          _encrypted_skey.size()),
-          signature((const char *)_signature.data(), _signature.size()) {}
+          signature(reinterpret_cast<const char *>(_signature.data()),
+                    _signature.size()) {}
     py::bytes encrypted_skey;
     py::bytes signature;
   } forward_info;
 
-  enclave_interaction_wrapper(std::shared_ptr<crypto_pack_wrapper> crypto)
-      : m_crypto(crypto), m_instance(crypto.get()->m_crypto.get()) {}
+  explicit enclave_interaction_wrapper(
+      std::shared_ptr<crypto_pack_wrapper> crypto)
+      : m_crypto(crypto), m_instance(require_crypto_pack(crypto)) {}
 
   py::bytes generate_allowance(const py::bytes &private_key,
                                const py::bytes &param_hash,
                                const py::bytes &target_enclave_hash,
                                const py::bytes &dian_pkey,
                                const py::bytes &dhash) {
-    auto r = m_instance.generate_allowance(cast(private_key), cast(param_hash),
-                                           cast(target_enclave_hash),
-                                           cast(dian_pkey), cast(dhash));
-    return py::bytes((const char *)r.data(), r.size());
+    ypc::bytes sk = cast_py_bytes(private_key);
+    auto r = m_instance.generate_allowance(
+        sk, cast_py_bytes(param_hash), cast_py_bytes(target_enclave_hash),
+        cast_py_bytes(dian_pkey), cast_py_bytes(dhash));
+    secure_wipe(sk.data(), sk.size());
+    return py::bytes(reinterpret_cast<const char *>(r.data()), r.size());
   }
 
   forward_info forward_private_key(const py::bytes &private_key,
                                    const py::bytes &dian_pkey,
-                                   const py::bytes &enclave_hash){
-    auto r = m_instance.forward_private_key(cast(private_key), cast(dian_pkey),
-                                            cast(enclave_hash));
+                                   const py::bytes &enclave_hash) {
+    ypc::bytes sk = cast_py_bytes(private_key);
+    auto r = m_instance.forward_private_key(sk, cast_py_bytes(dian_pkey),
+                                            cast_py_bytes(enclave_hash));
+    secure_wipe(sk.data(), sk.size());
     return forward_info(r.encrypted_skey, r.signature);
   }
 
@@ -137,20 +166,23 @@ protected:
 
 class single_data_onchain_result_wrapper {
 public:
-  single_data_onchain_result_wrapper(
+  explicit single_data_onchain_result_wrapper(
       std::shared_ptr<crypto_pack_wrapper> crypto)
-      : m_crypto(crypto), m_instance(crypto.get()->m_crypto.get()) {}
+      : m_crypto(crypto), m_instance(require_crypto_pack(crypto)) {}
 
   py::bytes generate_request(const py::bytes &param,
                              const py::bytes &public_key) {
-    auto r = m_instance.generate_request(cast(param), cast(public_key));
-    return py::bytes((const char *)r.data(), r.size());
+    auto r = m_instance.generate_request(cast_py_bytes(param),
+                                         cast_py_bytes(public_key));
+    return py::bytes(reinterpret_cast<const char *>(r.data()), r.size());
   }
 
   py::bytes decrypt_result(const py::bytes &result,
                            const py::bytes &private_key) {
-    auto r = m_instance.decrypt_result(cast(result), cast(private_key));
-    return py::bytes((const char *)r.data(), r.size());
+    ypc::bytes sk = cast_py_bytes(private_key);
+    auto r = m_instance.decrypt_result(cast_py_bytes(result), sk);
+    secure_wipe(sk.data(), sk.size());
+    return py::bytes(reinterpret_cast<const char *>(r.data()), r.size());
   }
 
 protected:
@@ -207,5 +239,9 @@ PYBIND11_MODULE(pyterminus, m) {
            "Forward private (Shu) key", py::arg("private_key"),
            py::arg("dian_pkey"), py::arg("target_enclave_hash"));
   py::class_<enclave_interaction_wrapper::forward_info>(
-      edor, "EnclaveInteractionForwardInfo");
+      edor, "EnclaveInteractionForwardInfo")
+      .def_readonly("encrypted_skey",
+                    &enclave_interaction_wrapper::forward_info::encrypted_skey)
+      .def_readonly("signature",
+                    &enclave_interaction_wrapper::forward_info::signature);
 }

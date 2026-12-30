@@ -32,7 +32,6 @@ plugin_parser::plugin_parser(const input_param_t &param,
                              const fid::parser_registry_selection &selection)
     : m_param(param), m_selection(selection), m_callbacks{},
       m_mem_buf_size(ypc::simple_sealed_file::blockfile_t::BlockSizeLimit) {
-  m_mem_buf.reset(new char[m_mem_buf_size]);
   m_callbacks.struct_size = sizeof(m_callbacks);
   m_callbacks.host_context = this;
   m_callbacks.next_data_batch = &plugin_parser::next_data_batch_callback;
@@ -223,29 +222,41 @@ uint32_t plugin_parser::feed_datasource() {
     LOG(WARNING) << "single-input parser ignores inputs after the first";
   }
 
+  const bool is_raw_ds =
+      m_parser_type.d.data_source_type == ypc::utc::raw_datasource_parser;
+  const bool is_single_ds =
+      is_raw_ds || m_parser_type.d.data_source_type ==
+                       ypc::utc::single_sealed_datasource_parser;
+  const size_t source_count = is_single_ds ? 1u : input_items.size();
+
   const auto epkey = m_param.get<dian_pkey>();
   std::vector<ntt::sealed_data_info_t> all_data_info;
-  for (const auto &item : input_items) {
+  all_data_info.reserve(source_count);
+  for (size_t idx = 0; idx < source_count; ++idx) {
+    const auto &item = input_items[idx];
     const auto url = item.get<input_data_url>();
     const auto data_hash = item.get<input_data_hash>();
     const auto shu = item.get<shu_info>();
     const auto spkey = shu.get<shu_pkey>();
 
     auto sealed_file = std::make_shared<ypc::simple_sealed_file>(url, true);
-    m_data_sources[data_hash + spkey] = sealed_file;
     sealed_file->reset_read();
-
-    const auto shu_skey = shu.get<ntt::encrypted_shu_skey>();
-    const auto shu_signature = shu.get<ntt::shu_forward_signature>();
-    const auto target_hash = shu.get<enclave_hash>();
-    const uint32_t ret = m_keymgr->forward_private_key(
-        shu_skey.data(), shu_skey.size(), epkey.data(), epkey.size(),
-        target_hash.data(), target_hash.size(), shu_signature.data(),
-        shu_signature.size());
-    if (ret != 0u) {
-      LOG(ERROR) << "data source key forwarding failed: "
-                 << ypc::status_string(ret);
-      return ret;
+    if (is_raw_ds) {
+      m_data_sources[data_hash] = sealed_file;
+    } else {
+      m_data_sources[data_hash + spkey] = sealed_file;
+      const auto shu_skey = shu.get<ntt::encrypted_shu_skey>();
+      const auto shu_signature = shu.get<ntt::shu_forward_signature>();
+      const auto target_hash = shu.get<enclave_hash>();
+      const uint32_t ret = m_keymgr->forward_private_key(
+          shu_skey.data(), shu_skey.size(), epkey.data(), epkey.size(),
+          target_hash.data(), target_hash.size(), shu_signature.data(),
+          shu_signature.size());
+      if (ret != 0u) {
+        LOG(ERROR) << "data source key forwarding failed: "
+                   << ypc::status_string(ret);
+        return ret;
+      }
     }
 
     ntt::sealed_data_info_t info;
@@ -311,16 +322,26 @@ uint32_t plugin_parser::next_data_batch(const uint8_t *hash_and_pkey,
     return stbox::stx_status::data_source_not_found;
   }
 
+  if (!m_mem_buf) {
+    m_mem_buf.reset(new char[m_mem_buf_size]);
+  }
   size_t result_size = 0;
-  const bool success =
-      found->second->next_item(m_mem_buf.get(), m_mem_buf_size, result_size) ==
-      ypc::simple_sealed_file::blockfile_t::succ;
-  if (success && result_size != 0) {
+  const int item_status =
+      found->second->next_item(m_mem_buf.get(), m_mem_buf_size, result_size);
+  if (item_status == ypc::simple_sealed_file::blockfile_t::succ &&
+      result_size != 0) {
     *data = reinterpret_cast<uint8_t *>(m_mem_buf.get());
     *len = static_cast<uint32_t>(result_size);
     return stbox::stx_status::success;
   }
-  return stbox::stx_status::sealed_file_reach_end;
+  if (item_status == ypc::simple_sealed_file::blockfile_t::eof ||
+      (item_status == ypc::simple_sealed_file::blockfile_t::succ &&
+       result_size == 0)) {
+    return stbox::stx_status::sealed_file_reach_end;
+  }
+  LOG(ERROR) << "failed to read data batch (status=" << item_status
+             << ", needed=" << result_size << ", cap=" << m_mem_buf_size << ")";
+  return stbox::stx_status::out_buffer_length_error;
 }
 
 uint32_t plugin_parser::next_data_batch_callback(void *context,

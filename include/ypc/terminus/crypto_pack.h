@@ -9,6 +9,12 @@ namespace ypc {
 namespace terminus {
 class crypto_pack {
 public:
+  crypto_pack() = default;
+  crypto_pack(const crypto_pack &) = default;
+  crypto_pack &operator=(const crypto_pack &) = default;
+  crypto_pack(crypto_pack &&) = default;
+  crypto_pack &operator=(crypto_pack &&) = default;
+  virtual ~crypto_pack() = default;
   virtual bytes gen_ecc_private_key() = 0;
   virtual bytes
   gen_ecc_public_key_from_private_key(const bytes &private_key) = 0;

@@ -655,14 +655,29 @@ void parser_registry::load_fragment(const std::string &path) {
       }
       record.has_mrsigner = true;
     }
-    const auto opt_prod_id = tree.get_optional<uint16_t>("isv_prod_id");
-    if (opt_prod_id) {
-      record.isv_prod_id = *opt_prod_id;
+    if (tree.find("isv_prod_id") != tree.not_found()) {
+      const auto raw_prod = tree.get<std::string>("isv_prod_id");
+      char *endptr = nullptr;
+      errno = 0;
+      const unsigned long val = std::strtoul(raw_prod.c_str(), &endptr, 10);
+      if (raw_prod.empty() || errno != 0 || endptr == nullptr ||
+          *endptr != '\0' || val > 0xFFFFul) {
+        throw std::runtime_error(path + ": invalid isv_prod_id '" + raw_prod +
+                                 "'");
+      }
+      record.isv_prod_id = static_cast<uint16_t>(val);
       record.has_prod_id = true;
     }
-    const auto opt_svn = tree.get_optional<uint16_t>("isv_svn");
-    if (opt_svn) {
-      record.isv_svn = *opt_svn;
+    if (tree.find("isv_svn") != tree.not_found()) {
+      const auto raw_svn = tree.get<std::string>("isv_svn");
+      char *endptr = nullptr;
+      errno = 0;
+      const unsigned long val = std::strtoul(raw_svn.c_str(), &endptr, 10);
+      if (raw_svn.empty() || errno != 0 || endptr == nullptr ||
+          *endptr != '\0' || val > 0xFFFFul) {
+        throw std::runtime_error(path + ": invalid isv_svn '" + raw_svn + "'");
+      }
+      record.isv_svn = static_cast<uint16_t>(val);
       record.has_isv_svn = true;
     }
 
@@ -697,7 +712,7 @@ parser_registry::select(const std::string &module_id,
     throw std::runtime_error("unknown parser module ID: " + module_id);
   }
 
-  require_trusted_file(module->second.library_path, "parser module");
+  require_trusted_file(module->second.library_path, "parser module", true);
   if (sha256_file(module->second.library_path) !=
       module->second.library_sha256) {
     throw std::runtime_error("parser module SHA-256 mismatch: " +

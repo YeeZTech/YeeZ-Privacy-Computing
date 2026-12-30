@@ -88,7 +88,7 @@ parser_plugin::parser_plugin(const parser_registry_selection &selection,
                              std::string(std::strerror(errno)));
   }
   scoped_descriptor module_file(module_descriptor);
-  parser_registry::require_trusted_fd(module_file.get(), "parser module");
+  parser_registry::require_trusted_fd(module_file.get(), "parser module", true);
   if (parser_registry::sha256_fd(module_file.get()) !=
       selection.module.library_sha256) {
     throw std::runtime_error("parser module SHA-256 mismatch: " +

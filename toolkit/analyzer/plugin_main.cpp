@@ -40,6 +40,8 @@ boost::program_options::options_description options() {
                                  "generate example input parameters JSON file")(
       "parser-registry-dir", po::value<std::vector<std::string>>()->composing(),
       "append a trusted parser registry fragment directory")(
+      "no-default-parser-registry",
+      "do not load the default system parser registry directory (requires --parser-registry-dir)")(
       "registry-pubkey", po::value<std::string>(),
       "PEM public key file used to enforce offline signatures on parser registry fragments");
   return result;
@@ -194,22 +196,44 @@ int main(int argc, char *argv[]) {
     std::vector<std::string> registry_directories;
     const bool has_additional_registry =
         arguments.count("parser-registry-dir") != 0u;
-    if (boost::filesystem::exists(FID_DEFAULT_PARSER_REGISTRY_DIR)) {
-      registry_directories.push_back(FID_DEFAULT_PARSER_REGISTRY_DIR);
-    } else if (!has_additional_registry) {
+    const bool skip_default_registry =
+        arguments.count("no-default-parser-registry") != 0u;
+    if (skip_default_registry && !has_additional_registry) {
       throw std::runtime_error(
-          std::string("default parser registry directory does not exist: ") +
-          FID_DEFAULT_PARSER_REGISTRY_DIR);
-    } else {
-      std::cerr << "default parser registry is absent; using explicit "
-                   "build-tree registries only"
-                << std::endl;
+          "--no-default-parser-registry requires at least one --parser-registry-dir");
+    }
+    if (!skip_default_registry) {
+      if (boost::filesystem::exists(FID_DEFAULT_PARSER_REGISTRY_DIR)) {
+        registry_directories.push_back(FID_DEFAULT_PARSER_REGISTRY_DIR);
+      } else if (!has_additional_registry) {
+        throw std::runtime_error(
+            std::string("default parser registry directory does not exist: ") +
+            FID_DEFAULT_PARSER_REGISTRY_DIR);
+      } else {
+        std::cerr << "default parser registry is absent; using explicit "
+                     "build-tree registries only"
+                  << std::endl;
+      }
     }
     if (has_additional_registry) {
       const auto additions =
           arguments["parser-registry-dir"].as<std::vector<std::string>>();
-      registry_directories.insert(registry_directories.end(), additions.begin(),
-                                  additions.end());
+      for (const auto &dir : additions) {
+        bool duplicate = false;
+        boost::system::error_code ec1;
+        const auto canon_dir = boost::filesystem::canonical(dir, ec1);
+        for (const auto &existing : registry_directories) {
+          boost::system::error_code ec2;
+          const auto canon_existing = boost::filesystem::canonical(existing, ec2);
+          if ((!ec1 && !ec2 && canon_dir == canon_existing) || dir == existing) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (!duplicate) {
+          registry_directories.push_back(dir);
+        }
+      }
     }
 
     fid::parser_registry registry;

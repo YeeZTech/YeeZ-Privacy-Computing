@@ -167,10 +167,11 @@ parse_command_line(int argc, char *argv[]) {
 
   if (vm.count("help") != 0u) {
     std::cout << all << std::endl;
-    exit(-1);
+    exit(0);
   }
   if (vm.count("version") != 0u) {
     std::cout << ypc::get_ypc_version() << std::endl;
+    exit(0);
   }
   std::cerr << "no options specified" << std::endl;
   exit(-1);

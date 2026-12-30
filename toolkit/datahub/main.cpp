@@ -25,6 +25,12 @@ using ntt = ypc::nt<ypc::bytes>;
 
 class crypto_base {
 public:
+  crypto_base() = default;
+  crypto_base(const crypto_base &) = default;
+  crypto_base &operator=(const crypto_base &) = default;
+  crypto_base(crypto_base &&) = default;
+  crypto_base &operator=(crypto_base &&) = default;
+  virtual ~crypto_base() = default;
   virtual uint32_t encrypt_message_with_prefix(const ypc::bytes &public_key,
                                                const ypc::bytes &data,
                                                uint32_t prefix,
@@ -60,26 +66,35 @@ void write_batch(const crypto_ptr_t &crypto_ptr, simple_sealed_file &sf,
       public_key, batch_str, ypc::utc::crypto_prefix_arbitrary, s);
   if (status != 0u) {
     std::stringstream ss;
-    ss << "encrypt "
-       << " data fail: " << stbox::status_string(status);
+    ss << "encrypt data fail: " << stbox::status_string(status);
     LOG(ERROR) << ss.str();
-    std::cerr << ss.str();
-    exit(1);
+    throw std::runtime_error(ss.str());
   }
   sf.write_item(s);
 }
 
+struct seal_meta {
+  uint64_t item_num = 0;
+  ypc::bytes sample;
+  std::string format;
+};
+
 uint32_t seal_file(const crypto_ptr_t &crypto_ptr, const std::string &plugin,
                    const std::string &file, const std::string &sealed_file_path,
-                   const ypc::bytes &public_key, ypc::bytes &data_hash) {
-  // Read origin file use sgx to seal file
+                   const ypc::bytes &public_key, ypc::bytes &data_hash,
+                   seal_meta &meta) {
   privacy_data_reader reader(plugin, file);
   simple_sealed_file sf(sealed_file_path, false);
-  // std::string k(file);
-  // k = k + std::string(sealer_path);
 
   // magic string here!
-  crypto_ptr->hash_256(bytes("Fidelius"), data_hash);
+  if (crypto_ptr->hash_256(bytes("Fidelius"), data_hash) != 0u) {
+    std::cerr << "hash_256 initialization failed!" << std::endl;
+    return 1;
+  }
+
+  uint64_t item_number = reader.get_item_number();
+  meta.item_num = item_number;
+  reader.reset_for_read();
 
   bytes item_data = reader.read_item_data();
   if (item_data.size() > ypc::utc::max_item_size) {
@@ -87,14 +102,18 @@ uint32_t seal_file(const crypto_ptr_t &crypto_ptr, const std::string &plugin,
               << ypc::utc::max_item_size << " bytes!" << std::endl;
     return 1;
   }
-  uint64_t item_number = reader.get_item_number();
 
   std::cout << "Reading " << item_number << " items ..." << std::endl;
   boost::progress_display pd(item_number);
-  uint counter = 0;
+  uint64_t counter = 0;
   std::vector<ypc::bytes> batch;
   size_t batch_size = 0;
   while (!item_data.empty() && counter < item_number) {
+    if (!batch.empty() && batch_size + item_data.size() > ypc::utc::max_item_size) {
+      write_batch(crypto_ptr, sf, batch, public_key);
+      batch.clear();
+      batch_size = 0;
+    }
     batch.push_back(item_data);
     batch_size += item_data.size();
     if (batch_size >= ypc::utc::max_item_size) {
@@ -103,9 +122,11 @@ uint32_t seal_file(const crypto_ptr_t &crypto_ptr, const std::string &plugin,
       batch_size = 0;
     }
 
-    // std::cout << "item data: " << item_data << std::endl;
     ypc::bytes k = data_hash + item_data;
-    crypto_ptr->hash_256(k, data_hash);
+    if (crypto_ptr->hash_256(k, data_hash) != 0u) {
+      std::cerr << "hash_256 update failed!" << std::endl;
+      return 1;
+    }
 
     item_data = reader.read_item_data();
     if (item_data.size() > ypc::utc::max_item_size) {
@@ -121,6 +142,9 @@ uint32_t seal_file(const crypto_ptr_t &crypto_ptr, const std::string &plugin,
     batch.clear();
     batch_size = 0;
   }
+
+  meta.sample = reader.get_sample_data();
+  meta.format = reader.get_data_format();
 
   std::cout << "data hash: " << data_hash << std::endl;
   std::cout << "\nDone read data count: " << pd.count() << std::endl;
@@ -158,11 +182,11 @@ boost::program_options::variables_map parse_command_line(int argc,
 
   if (vm.count("help") != 0u) {
     std::cout << all << std::endl;
-    exit(-1);
+    exit(0);
   }
   if (vm.count("version") != 0u) {
     std::cout << ypc::get_ypc_version() << std::endl;
-    exit(-1);
+    exit(0);
   }
   return vm;
 }
@@ -238,8 +262,15 @@ int main(int argc, char *argv[]) {
     throw std::runtime_error("Unsupperted crypto type!");
   }
 
-  auto status = seal_file(crypto_ptr, plugin, data_file, sealed_data_file,
-                          public_key, data_hash);
+  seal_meta meta;
+  uint32_t status = 1;
+  try {
+    status = seal_file(crypto_ptr, plugin, data_file, sealed_data_file,
+                       public_key, data_hash, meta);
+  } catch (const std::exception &e) {
+    std::cerr << "seal_file failed: " << e.what() << std::endl;
+    return -1;
+  }
   if (status != 0u) {
     return -1;
   }
@@ -257,21 +288,17 @@ int main(int argc, char *argv[]) {
       << " = " << public_key << "\n";
   ofs << "data_id"
       << " = " << data_hash << "\n";
-
-  privacy_data_reader reader(plugin, data_file);
   ofs << "item_num"
-      << " = " << reader.get_item_number() << "\n";
+      << " = " << meta.item_num << "\n";
 
   // sample and format are optional
-  bytes sample = reader.get_sample_data();
-  if (!sample.empty()) {
+  if (!meta.sample.empty()) {
     ofs << "sample_data"
-        << " = " << sample << "\n";
+        << " = " << meta.sample << "\n";
   }
-  std::string format = reader.get_data_format();
-  if (!format.empty()) {
-    ofs << " data_format"
-        << " = " << format << "\n";
+  if (!meta.format.empty()) {
+    ofs << "data_format"
+        << " = " << meta.format << "\n";
   }
   ofs.close();
 
