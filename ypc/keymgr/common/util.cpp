@@ -4,6 +4,8 @@
 #include <boost/format.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <cstring>
+#include <sys/stat.h>
 
 std::string create_dir_if_not_exist(const std::string &base,
                                     const std::string &dir) {
@@ -80,37 +82,40 @@ uint32_t ocall_load_key_pair(const char *key_path_name, uint32_t path_size,
       return 1;
     }
     const std::string key_dir = create_dir_if_not_exist(".", _key_path);
-    boost::filesystem::path key_path(key_dir);
     if (!ypc::is_dir_exists(key_dir)) {
       return 1;
     }
-    auto pkey_hex = ypc::bytes(public_key, pkey_size).as<ypc::hex_bytes>();
+    const ypc::bytes requested_pkey(public_key, pkey_size);
+    auto pkey_hex = requested_pkey.as<ypc::hex_bytes>();
     if (pkey_hex.size() < PKEY_FILE_NAME_LENGTH) {
       return 1;
     }
     const std::string expected_name(
         reinterpret_cast<const char *>(pkey_hex.data()), PKEY_FILE_NAME_LENGTH);
 
-    uint32_t ret = 1;
-    for (auto &f : boost::make_iterator_range(
-             boost::filesystem::directory_iterator(key_path), {})) {
-      const auto name = f.path().filename().generic_string();
-      if (expected_name == name) {
-        boost::filesystem::path p = key_dir / boost::filesystem::path(name);
-        ypc::nt<ypc::bytes>::keymgr_key_package_t key;
-        ret = read_key_pair_from_file(p.generic_string(), key);
-        if (ret != 0) {
-          return ret;
-        }
-        auto skey = key.get<ypc::nt<ypc::bytes>::sealed_skey>();
-        if (skey.empty() || skey.size() > sealed_size) {
-          return 1;
-        }
-        memcpy(sealed_private_key, skey.data(), skey.size());
-        break;
-      }
+    boost::filesystem::path target =
+        boost::filesystem::path(key_dir) / boost::filesystem::path(expected_name);
+    struct stat st = {};
+    if (::lstat(target.c_str(), &st) != 0 || S_ISLNK(st.st_mode) ||
+        !S_ISREG(st.st_mode)) {
+      return 1;
     }
-    return ret;
+
+    using ntt = ypc::nt<ypc::bytes>;
+    ntt::keymgr_key_package_t key;
+    uint32_t ret = read_key_pair_from_file(target.generic_string(), key);
+    if (ret != 0) {
+      return ret;
+    }
+    if (key.get<ntt::pkey>() != requested_pkey) {
+      return 1;
+    }
+    auto skey = key.get<ntt::sealed_skey>();
+    if (skey.empty() || skey.size() != sealed_size) {
+      return 1;
+    }
+    std::memcpy(sealed_private_key, skey.data(), skey.size());
+    return 0;
   } catch (...) {
     return 1;
   }

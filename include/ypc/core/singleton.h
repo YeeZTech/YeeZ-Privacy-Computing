@@ -1,5 +1,4 @@
 #pragma once
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -9,32 +8,42 @@ namespace ypc {
 template <typename T> class singleton {
 public:
   static T &instance() {
-    std::call_once(s_init_once, std::bind(singleton<T>::init));
-    if (!s_pInstance) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    if (s_released) {
       throw std::runtime_error("already deallocated!");
+    }
+    if (!s_pInstance) {
+      s_pInstance = std::shared_ptr<T>(new T());
     }
     return *s_pInstance;
   }
 
-  void release() {
-    std::call_once(s_dealloc_once, std::bind(singleton<T>::dealloc));
+  static void release_instance() noexcept {
+    std::shared_ptr<T> to_destroy;
+    {
+      std::lock_guard<std::mutex> lock(s_mutex);
+      s_released = true;
+      to_destroy.swap(s_pInstance);
+    }
+    try {
+      to_destroy.reset();
+    } catch (...) {
+    }
   }
+
+  void release() { release_instance(); }
 
 protected:
   singleton() = default;
 
-private:
-  static void init() { s_pInstance = std::shared_ptr<T>(new T()); }
-  static void dealloc() { s_pInstance.reset(); }
-
 protected:
+  static std::mutex s_mutex;
   static std::shared_ptr<T> s_pInstance;
-  static std::once_flag s_init_once;
-  static std::once_flag s_dealloc_once;
+  static bool s_released;
 };
+template <typename T> std::mutex singleton<T>::s_mutex;
 template <typename T> std::shared_ptr<T> singleton<T>::s_pInstance;
-template <typename T> std::once_flag singleton<T>::s_init_once;
-template <typename T> std::once_flag singleton<T>::s_dealloc_once;
+template <typename T> bool singleton<T>::s_released = false;
 
 template <typename T> class singleton_guard {
 public:
@@ -44,6 +53,6 @@ public:
   singleton_guard(singleton_guard &&) = delete;
   singleton_guard &operator=(singleton_guard &&) = delete;
 
-  ~singleton_guard() { singleton<T>::instance().release(); }
+  ~singleton_guard() noexcept { singleton<T>::release_instance(); }
 }; // end class singleton_guard
 } // namespace ypc

@@ -89,60 +89,84 @@ stx_status dh_session_responder::session_request(sgx_dh_msg1_t *dh_msg1,
   if (session_id == nullptr || dh_msg1 == nullptr) {
     return stx_status::invalid_parameter_error;
   }
-  std::lock_guard<std::mutex> lock(m_sessions_mutex);
-  if (m_all_sessions.size() >= kMaxActiveSessions) {
-    for (auto it = m_all_sessions.begin(); it != m_all_sessions.end();) {
-      if (it->second->is_closed()) {
-        it = m_all_sessions.erase(it);
-      } else {
-        ++it;
-      }
-    }
+
+  send_request_func_t send_cb;
+  verify_peer_func_t verify_cb;
+  {
+    std::lock_guard<std::mutex> lock(m_sessions_mutex);
+    send_cb = m_send_request_ocall;
+    verify_cb = m_verify_peer_enclave_trust;
   }
-  if (m_all_sessions.size() >= kMaxActiveSessions) {
-    auto oldest_half_open = m_all_sessions.end();
-    for (auto it = m_all_sessions.begin(); it != m_all_sessions.end(); ++it) {
-      if (it->second->is_in_progress()) {
-        if (oldest_half_open == m_all_sessions.end() ||
-            it->second->order() < oldest_half_open->second->order()) {
-          oldest_half_open = it;
+
+  // Generate DH msg1 outside m_sessions_mutex so EC keygen does not stall
+  // unrelated concurrent sessions.
+  auto p = std::make_shared<dh_session_responder_instance>();
+  p->set_send_request_func(send_cb);
+  p->set_verify_peer(verify_cb);
+  auto status = p->session_request(dh_msg1, 0);
+  if (status != stx_status::success) {
+    return status;
+  }
+
+  std::shared_ptr<dh_session_responder_instance> evicted;
+  uint32_t sid = 0;
+  {
+    std::lock_guard<std::mutex> lock(m_sessions_mutex);
+    if (m_all_sessions.size() >= kMaxActiveSessions) {
+      for (auto it = m_all_sessions.begin(); it != m_all_sessions.end();) {
+        if (it->second->is_closed()) {
+          it = m_all_sessions.erase(it);
+        } else {
+          ++it;
         }
       }
     }
-    if (oldest_half_open != m_all_sessions.end()) {
-      oldest_half_open->second->end_session();
-      m_all_sessions.erase(oldest_half_open);
-    } else {
+    if (m_all_sessions.size() >= kMaxActiveSessions) {
+      auto oldest_half_open = m_all_sessions.end();
+      for (auto it = m_all_sessions.begin(); it != m_all_sessions.end(); ++it) {
+        if (it->second->is_in_progress()) {
+          if (oldest_half_open == m_all_sessions.end() ||
+              it->second->order() < oldest_half_open->second->order()) {
+            oldest_half_open = it;
+          }
+        }
+      }
+      if (oldest_half_open != m_all_sessions.end()) {
+        evicted = std::move(oldest_half_open->second);
+        m_all_sessions.erase(oldest_half_open);
+      } else {
+        memset_s(dh_msg1, sizeof(sgx_dh_msg1_t), 0, sizeof(sgx_dh_msg1_t));
+        p->end_session();
+        return stx_status::no_available_session_error;
+      }
+    }
+
+    for (size_t attempts = 0; attempts <= kMaxActiveSessions + 1; ++attempts) {
+      if (m_next_session_id == 0) {
+        m_next_session_id = 1;
+      }
+      const uint32_t candidate = m_next_session_id++;
+      if (m_all_sessions.find(candidate) == m_all_sessions.end()) {
+        sid = candidate;
+        break;
+      }
+    }
+    if (sid == 0) {
+      memset_s(dh_msg1, sizeof(sgx_dh_msg1_t), 0, sizeof(sgx_dh_msg1_t));
+      p->end_session();
       return stx_status::no_available_session_error;
     }
-  }
 
-  uint32_t sid = 0;
-  for (size_t attempts = 0; attempts <= kMaxActiveSessions + 1; ++attempts) {
-    if (m_next_session_id == 0) {
-      m_next_session_id = 1;
-    }
-    const uint32_t candidate = m_next_session_id++;
-    if (m_all_sessions.find(candidate) == m_all_sessions.end()) {
-      sid = candidate;
-      break;
-    }
-  }
-  if (sid == 0) {
-    return stx_status::no_available_session_error;
-  }
-
-  auto p = std::make_shared<dh_session_responder_instance>();
-  p->set_send_request_func(m_send_request_ocall);
-  p->set_verify_peer(m_verify_peer_enclave_trust);
-  p->set_order(m_next_order++);
-
-  auto status = p->session_request(dh_msg1, sid);
-  if (status == stx_status::success) {
+    p->set_session_id(sid);
+    p->set_order(m_next_order++);
     m_all_sessions.insert(std::make_pair(sid, p));
     *session_id = sid;
   }
-  return status;
+
+  if (evicted) {
+    evicted->end_session();
+  }
+  return stx_status::success;
 }
 
 stx_status dh_session_responder::exchange_report(sgx_dh_msg2_t *dh_msg2,

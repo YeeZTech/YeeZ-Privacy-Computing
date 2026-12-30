@@ -374,10 +374,35 @@ bool valid_module_id(const std::string &value) {
 void parser_registry::set_trusted_pubkey_file(const std::string &pubkey_path) {
   if (pubkey_path.empty()) {
     m_trusted_pubkey_path.clear();
+    m_trusted_pubkey.reset();
     return;
   }
-  require_trusted_file(pubkey_path, "parser registry public key");
+  const int key_fd =
+      ::open(pubkey_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (key_fd < 0) {
+    throw std::runtime_error("cannot open trusted registry public key '" +
+                             pubkey_path + "': " + std::strerror(errno));
+  }
+  scoped_descriptor key_file(key_fd);
+  require_trusted_fd(key_file.get(), "parser registry public key");
+  const std::string pem = read_bounded_fd(key_file.get(), pubkey_path,
+                                          64u * 1024u, "registry public key");
+
+  std::unique_ptr<BIO, bio_deleter> bio(
+      BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())));
+  if (!bio) {
+    throw std::runtime_error("cannot allocate BIO for registry public key");
+  }
+  std::shared_ptr<evp_pkey_st> parsed_key(
+      PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr),
+      pkey_deleter{});
+  if (!parsed_key) {
+    throw std::runtime_error("cannot parse PEM public key '" + pubkey_path +
+                             "'");
+  }
+
   m_trusted_pubkey_path = pubkey_path;
+  m_trusted_pubkey = std::move(parsed_key);
 }
 
 void parser_registry::require_trusted_fd(int descriptor,
@@ -461,33 +486,10 @@ std::string parser_registry::sha256_file(const std::string &path) {
 
 void parser_registry::verify_fragment_signature(
     const std::string &fragment_path, const std::string &contents) const {
-  if (m_trusted_pubkey_path.empty()) {
+  if (!m_trusted_pubkey) {
     return;
   }
-
-  const int key_fd = ::open(m_trusted_pubkey_path.c_str(),
-                            O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  if (key_fd < 0) {
-    throw std::runtime_error("cannot open trusted registry public key '" +
-                             m_trusted_pubkey_path + "': " +
-                             std::strerror(errno));
-  }
-  scoped_descriptor key_file(key_fd);
-  require_trusted_fd(key_file.get(), "parser registry public key");
-  const std::string pem = read_bounded_fd(
-      key_file.get(), m_trusted_pubkey_path, 64u * 1024u, "registry public key");
-
-  std::unique_ptr<BIO, bio_deleter> bio(
-      BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())));
-  if (!bio) {
-    throw std::runtime_error("cannot allocate BIO for registry public key");
-  }
-  std::unique_ptr<EVP_PKEY, pkey_deleter> pkey(
-      PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr));
-  if (!pkey) {
-    throw std::runtime_error("cannot parse PEM public key '" +
-                             m_trusted_pubkey_path + "'");
-  }
+  EVP_PKEY *pkey = m_trusted_pubkey.get();
 
   const std::string sig_path = fragment_path + ".sig";
   const int sig_fd =
@@ -508,7 +510,7 @@ void parser_registry::verify_fragment_signature(
   if (!md_ctx) {
     throw std::runtime_error("cannot allocate EVP_MD_CTX");
   }
-  const int key_type = EVP_PKEY_base_id(pkey.get());
+  const int key_type = EVP_PKEY_base_id(pkey);
   const EVP_MD *md = EVP_sha256();
 #ifdef EVP_PKEY_ED25519
   if (key_type == EVP_PKEY_ED25519) {
@@ -520,7 +522,7 @@ void parser_registry::verify_fragment_signature(
     md = nullptr;
   }
 #endif
-  if (EVP_DigestVerifyInit(md_ctx.get(), nullptr, md, nullptr, pkey.get()) != 1) {
+  if (EVP_DigestVerifyInit(md_ctx.get(), nullptr, md, nullptr, pkey) != 1) {
     throw std::runtime_error("cannot initialize registry signature verifier");
   }
   const int verified = EVP_DigestVerify(

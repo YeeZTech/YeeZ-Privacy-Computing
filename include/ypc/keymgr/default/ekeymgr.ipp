@@ -67,6 +67,25 @@ uint32_t set_access_control_policy(uint8_t *policy, uint32_t in_size) {
       LOG(ERROR) << "invalid access_list_type: " << tag;
       return stbox::stx_status::invalid_parameter;
     }
+    constexpr size_t kMaxAccessPolicyItems = 1024;
+    const auto &items = parsed->get<ntt::access_list>();
+    if (items.size() > kMaxAccessPolicyItems) {
+      LOG(ERROR) << "access_list exceeds maximum size: " << items.size();
+      return stbox::stx_status::invalid_parameter;
+    }
+    for (const auto &item : items) {
+      const auto dtype = item.get<ntt::access_data_type>();
+      if (dtype != ypc::utc::access_policy_signer &&
+          dtype != ypc::utc::access_policy_enclave) {
+        LOG(ERROR) << "invalid access_data_type: " << static_cast<uint32_t>(dtype);
+        return stbox::stx_status::invalid_parameter;
+      }
+      const auto &digest = item.get<ntt::data>();
+      if (digest.size() != sizeof(sgx_measurement_t)) {
+        LOG(ERROR) << "invalid access policy digest length: " << digest.size();
+        return stbox::stx_status::invalid_parameter;
+      }
+    }
     {
       std::lock_guard<std::mutex> lock(g_policy_mutex);
       access_control_policy = parsed;

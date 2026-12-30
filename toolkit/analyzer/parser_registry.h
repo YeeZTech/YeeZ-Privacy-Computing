@@ -3,8 +3,11 @@
 #include "ypc/core/byte.h"
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
+
+struct evp_pkey_st;
 
 namespace fid {
 
@@ -61,6 +64,7 @@ private:
                                  const std::string &contents) const;
 
   std::string m_trusted_pubkey_path;
+  std::shared_ptr<evp_pkey_st> m_trusted_pubkey;
   std::map<std::string, parser_module_record> m_modules;
   std::map<std::string, parser_enclave_record> m_enclaves_by_sha256;
 };

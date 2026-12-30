@@ -10,6 +10,10 @@ public:
   stx_status exchange_report(sgx_dh_msg2_t *dh_msg2, sgx_dh_msg3_t *dh_msg3);
   stx_status end_session();
 
+  void set_session_id(uint32_t session_id) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_session_id = session_id;
+  }
   void set_order(uint64_t order) { m_order = order; }
   uint64_t order() const { return m_order; }
 
@@ -50,13 +54,6 @@ public:
     std::lock_guard<std::mutex> lock(m_sessions_mutex);
     m_verify_peer_enclave_trust = func;
   }
-
-  using all_sessions_t =
-      std::map<uint32_t, std::shared_ptr<dh_session_responder_instance>>;
-  inline const all_sessions_t &all_sessions() const { return m_all_sessions; }
-
-protected:
-  stx_status generate_session_id(uint32_t &session_id);
 
 protected:
   mutable std::mutex m_sessions_mutex;
