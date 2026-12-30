@@ -7,6 +7,14 @@
 #include <stdexcept>
 #include <string>
 
+#ifndef YPC_SGX_ENCLAVE_DEBUG_FLAG
+#ifdef NDEBUG
+#define YPC_SGX_ENCLAVE_DEBUG_FLAG 0
+#else
+#define YPC_SGX_ENCLAVE_DEBUG_FLAG SGX_DEBUG_FLAG
+#endif
+#endif
+
 namespace stbox {
 namespace internal {
 class sgx_module_base {
@@ -34,8 +42,8 @@ public:
         if (m_sgx_eid != 0) {
           sgx_destroy_enclave(m_sgx_eid);
         }
-        ret = sgx_create_enclave(m_mod_path.c_str(), SGX_DEBUG_FLAG, NULL, NULL,
-                                 &m_sgx_eid, NULL);
+        ret = sgx_create_enclave(m_mod_path.c_str(), YPC_SGX_ENCLAVE_DEBUG_FLAG,
+                                 NULL, NULL, &m_sgx_eid, NULL);
         if (ret != SGX_SUCCESS) {
           throw std::runtime_error(status_string(ret));
         }
@@ -54,6 +62,7 @@ protected:
 }; // end sgx_module_base
 
 struct function_object_base {
+  virtual ~function_object_base() = default;
   virtual uint32_t call(sgx_module_base &m) = 0;
 };
 template <typename... ARGS> struct function_object;
@@ -164,8 +173,8 @@ public:
         if (m_sgx_eid != 0) {
           sgx_destroy_enclave(m_sgx_eid);
         }
-        ret = sgx_create_enclave(m_mod_path.c_str(), SGX_DEBUG_FLAG, NULL, NULL,
-                                 &m_sgx_eid, NULL);
+        ret = sgx_create_enclave(m_mod_path.c_str(), YPC_SGX_ENCLAVE_DEBUG_FLAG,
+                                 NULL, NULL, &m_sgx_eid, NULL);
         if (ret != SGX_SUCCESS) {
           throw std::runtime_error(status_string(ret));
         }

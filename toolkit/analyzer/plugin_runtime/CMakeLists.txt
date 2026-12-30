@@ -6,12 +6,12 @@ add_library(fid_parser_plugin_runtime STATIC
   fid_parser_plugin_runtime.cpp)
 set_target_properties(fid_parser_plugin_runtime PROPERTIES
   POSITION_INDEPENDENT_CODE ON)
-if(SGX_MODE STREQUAL "Release")
-  target_compile_definitions(fid_parser_plugin_runtime PRIVATE
-    FID_PARSER_ENCLAVE_DEBUG_FLAG=0)
-else()
+if(SGX_MODE STREQUAL "Debug")
   target_compile_definitions(fid_parser_plugin_runtime PRIVATE
     FID_PARSER_ENCLAVE_DEBUG_FLAG=SGX_DEBUG_FLAG)
+else()
+  target_compile_definitions(fid_parser_plugin_runtime PRIVATE
+    FID_PARSER_ENCLAVE_DEBUG_FLAG=0)
 endif()
 target_include_directories(fid_parser_plugin_runtime PUBLIC
   "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"

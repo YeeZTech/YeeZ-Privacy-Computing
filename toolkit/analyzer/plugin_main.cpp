@@ -216,10 +216,23 @@ int main(int argc, char *argv[]) {
     std::string registry_pubkey;
 #ifdef FID_DEFAULT_REGISTRY_PUBKEY_FILE
     registry_pubkey = FID_DEFAULT_REGISTRY_PUBKEY_FILE;
-#endif
+    if (arguments.count("registry-pubkey") != 0u) {
+      const std::string cli_pubkey =
+          arguments["registry-pubkey"].as<std::string>();
+      if (cli_pubkey != registry_pubkey) {
+        throw std::runtime_error(
+            "--registry-pubkey cannot override or disable compiled-in "
+            "FID_DEFAULT_REGISTRY_PUBKEY_FILE");
+      }
+    }
+#else
     if (arguments.count("registry-pubkey") != 0u) {
       registry_pubkey = arguments["registry-pubkey"].as<std::string>();
+      if (registry_pubkey.empty()) {
+        throw std::runtime_error("--registry-pubkey must not be empty");
+      }
     }
+#endif
     if (!registry_pubkey.empty()) {
       registry.set_trusted_pubkey_file(registry_pubkey);
     }

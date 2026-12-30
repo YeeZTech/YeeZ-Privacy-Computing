@@ -18,11 +18,10 @@ sgx_module::sgx_module(const char *mod_path)
     : internal::sgx_module_base(mod_path) {
   sgx_status_t ret = SGX_ERROR_UNEXPECTED;
 
-  LOG(INFO) << "SGX_DEBUG_FLAG: " << SGX_DEBUG_FLAG;
+  LOG(INFO) << "YPC_SGX_ENCLAVE_DEBUG_FLAG: " << YPC_SGX_ENCLAVE_DEBUG_FLAG;
   /* Call sgx_create_enclave to initialize an enclave instance */
-  /* Debug Support: set 2nd parameter to 1 */
-  ret = sgx_create_enclave(mod_path, SGX_DEBUG_FLAG, NULL, NULL, &m_sgx_eid,
-                           NULL);
+  ret = sgx_create_enclave(mod_path, YPC_SGX_ENCLAVE_DEBUG_FLAG, NULL, NULL,
+                           &m_sgx_eid, NULL);
   if (ret != SGX_SUCCESS) {
     std::cerr << "sgx_create_enclave fail " << status_string(ret)
               << ", for file: " << mod_path << std::endl;

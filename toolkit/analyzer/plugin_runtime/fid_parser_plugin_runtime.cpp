@@ -10,8 +10,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <sys/stat.h>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -22,7 +24,11 @@
 #include <vector>
 #include <unistd.h>
 #ifndef FID_PARSER_ENCLAVE_DEBUG_FLAG
+#ifdef NDEBUG
+#define FID_PARSER_ENCLAVE_DEBUG_FLAG 0
+#else
 #define FID_PARSER_ENCLAVE_DEBUG_FLAG SGX_DEBUG_FLAG
+#endif
 #endif
 
 namespace {
@@ -46,17 +52,19 @@ struct fid_parser_plugin_instance {
   sgx_enclave_id_t enclave_id;
   fid_parser_host_callbacks callbacks;
   void *instance_context;
-  std::mutex inflight;
+  bool busy;
   bool destroying;
   uint32_t next_stream_id;
   std::unordered_map<uint32_t, std::unique_ptr<std::fstream> > files;
   std::unordered_set<std::string> created_files;
   std::unordered_map<std::array<uint8_t, 32>, std::vector<uint8_t>, KeyHash>
       storage;
+  std::size_t storage_total_bytes;
 
   fid_parser_plugin_instance()
-      : enclave_id(0), callbacks(), instance_context(NULL), destroying(false),
-        next_stream_id(1), files(), created_files(), storage() {}
+      : enclave_id(0), callbacks(), instance_context(NULL), busy(false),
+        destroying(false), next_stream_id(1), files(), created_files(),
+        storage(), storage_total_bytes(0) {}
 };
 
 namespace {
@@ -114,23 +122,31 @@ class EcallScope {
 public:
   EcallScope(fid_parser_plugin_instance *instance,
              fid_parser_call_status *status)
-      : instance_(instance), lock_(), entered_(false) {
+      : instance_(instance), config_(NULL), entered_(false) {
     if (instance_ == NULL) {
       set_plugin_error(status, FID_PARSER_PLUGIN_INVALID_ARGUMENT);
       return;
     }
-    lock_ = std::unique_lock<std::mutex>(instance_->inflight,
-                                         std::try_to_lock);
-    if (!lock_.owns_lock() || g_active_instance != NULL) {
+    if (g_active_instance != NULL) {
       set_plugin_error(status, FID_PARSER_PLUGIN_BUSY);
       return;
     }
     {
       std::lock_guard<std::mutex> guard(g_runtime_mutex);
+      if (g_config == NULL) {
+        set_plugin_error(status, FID_PARSER_PLUGIN_INTERNAL_ERROR);
+        return;
+      }
       if (g_live_instance != instance_ || instance_->destroying) {
         set_plugin_error(status, FID_PARSER_PLUGIN_NO_ACTIVE_INSTANCE);
         return;
       }
+      if (instance_->busy) {
+        set_plugin_error(status, FID_PARSER_PLUGIN_BUSY);
+        return;
+      }
+      instance_->busy = true;
+      config_ = g_config;
     }
     g_active_instance = instance_;
     entered_ = true;
@@ -139,14 +155,17 @@ public:
   ~EcallScope() {
     if (entered_) {
       g_active_instance = NULL;
+      std::lock_guard<std::mutex> guard(g_runtime_mutex);
+      instance_->busy = false;
     }
   }
 
   bool entered() const { return entered_; }
+  const fid_parser_plugin_runtime_config *config() const { return config_; }
 
 private:
   fid_parser_plugin_instance *instance_;
-  std::unique_lock<std::mutex> lock_;
+  const fid_parser_plugin_runtime_config *config_;
   bool entered_;
 };
 
@@ -258,20 +277,24 @@ void destroy_instance(fid_parser_plugin_instance *instance,
   }
 
   try {
-    std::unique_lock<std::mutex> call_lock(instance->inflight,
-                                           std::try_to_lock);
-    if (!call_lock.owns_lock() || g_active_instance == instance) {
+    if (g_active_instance == instance) {
       set_plugin_error(status, FID_PARSER_PLUGIN_BUSY);
       return;
     }
+    const fid_parser_plugin_runtime_config *cfg = NULL;
     {
       std::lock_guard<std::mutex> guard(g_runtime_mutex);
       if (g_live_instance != instance || instance->destroying) {
         set_plugin_error(status, FID_PARSER_PLUGIN_NO_ACTIVE_INSTANCE);
         return;
       }
+      if (instance->busy) {
+        set_plugin_error(status, FID_PARSER_PLUGIN_BUSY);
+        return;
+      }
       instance->destroying = true;
       g_live_instance = NULL;
+      cfg = g_config;
     }
 
     if (instance->enclave_id != 0) {
@@ -281,26 +304,27 @@ void destroy_instance(fid_parser_plugin_instance *instance,
     }
     cleanup_instance_files(instance);
     instance->storage.clear();
-    if (g_config != NULL && g_config->destroy_context != NULL &&
+    instance->storage_total_bytes = 0;
+    if (cfg != NULL && cfg->destroy_context != NULL &&
         instance->instance_context != NULL) {
       try {
-        g_config->destroy_context(instance->instance_context);
+        cfg->destroy_context(instance->instance_context);
       } catch (...) {
         set_plugin_error(status, FID_PARSER_PLUGIN_EXCEPTION);
       }
       instance->instance_context = NULL;
     }
     std::memset(&instance->callbacks, 0, sizeof(instance->callbacks));
-    call_lock.unlock();
     delete instance;
   } catch (...) {
     set_plugin_error(status, FID_PARSER_PLUGIN_EXCEPTION);
   }
 }
 
-void call_noarg(fid_parser_plugin_instance *instance,
-                fid_parser_ecall_noarg_fn function,
-                fid_parser_call_status *status) {
+void call_noarg(
+    fid_parser_plugin_instance *instance,
+    fid_parser_ecall_noarg_fn fid_parser_plugin_runtime_config::*member,
+    fid_parser_call_status *status) {
   if (!reset_status(status)) {
     return;
   }
@@ -309,6 +333,7 @@ void call_noarg(fid_parser_plugin_instance *instance,
     if (!scope.entered()) {
       return;
     }
+    const fid_parser_ecall_noarg_fn function = scope.config()->*member;
     uint32_t enclave_result = 0;
     const sgx_status_t sgx_result =
         function(instance->enclave_id, &enclave_result);
@@ -323,17 +348,20 @@ void call_noarg(fid_parser_plugin_instance *instance,
 
 void begin_parse(fid_parser_plugin_instance *instance,
                  fid_parser_call_status *status) {
-  call_noarg(instance, g_config->begin_parse_data_item, status);
+  call_noarg(instance, &fid_parser_plugin_runtime_config::begin_parse_data_item,
+             status);
 }
 
 void end_parse(fid_parser_plugin_instance *instance,
                fid_parser_call_status *status) {
-  call_noarg(instance, g_config->end_parse_data_item, status);
+  call_noarg(instance, &fid_parser_plugin_runtime_config::end_parse_data_item,
+             status);
 }
 
-void call_input(fid_parser_plugin_instance *instance,
-                fid_parser_ecall_input_fn function, const uint8_t *data,
-                uint32_t data_size, fid_parser_call_status *status) {
+void call_input(
+    fid_parser_plugin_instance *instance,
+    fid_parser_ecall_input_fn fid_parser_plugin_runtime_config::*member,
+    const uint8_t *data, uint32_t data_size, fid_parser_call_status *status) {
   if (!reset_status(status)) {
     return;
   }
@@ -346,6 +374,7 @@ void call_input(fid_parser_plugin_instance *instance,
     if (!scope.entered()) {
       return;
     }
+    const fid_parser_ecall_input_fn function = scope.config()->*member;
     uint32_t enclave_result = 0;
     const sgx_status_t sgx_result =
         function(instance->enclave_id, &enclave_result, data, data_size);
@@ -360,18 +389,21 @@ void call_input(fid_parser_plugin_instance *instance,
 
 void parse_data(fid_parser_plugin_instance *instance, const uint8_t *data,
                 uint32_t data_size, fid_parser_call_status *status) {
-  call_input(instance, g_config->parse_data_item, data, data_size, status);
+  call_input(instance, &fid_parser_plugin_runtime_config::parse_data_item, data,
+             data_size, status);
 }
 
 void init_data_source(fid_parser_plugin_instance *instance,
                       const uint8_t *data, uint32_t data_size,
                       fid_parser_call_status *status) {
-  call_input(instance, g_config->init_data_source, data, data_size, status);
+  call_input(instance, &fid_parser_plugin_runtime_config::init_data_source,
+             data, data_size, status);
 }
 
 void init_model(fid_parser_plugin_instance *instance, const uint8_t *data,
                 uint32_t data_size, fid_parser_call_status *status) {
-  call_input(instance, g_config->init_model, data, data_size, status);
+  call_input(instance, &fid_parser_plugin_runtime_config::init_model, data,
+             data_size, status);
 }
 
 void get_parser_type(fid_parser_plugin_instance *instance,
@@ -394,7 +426,7 @@ void get_parser_type(fid_parser_plugin_instance *instance,
     }
     uint32_t parser_type = 0;
     const sgx_status_t sgx_result =
-        g_config->get_parser_type(instance->enclave_id, &parser_type);
+        scope.config()->get_parser_type(instance->enclave_id, &parser_type);
     status->sgx_status = static_cast<uint32_t>(sgx_result);
     if (sgx_result == SGX_SUCCESS) {
       *parser_type_out = parser_type;
@@ -405,11 +437,12 @@ void get_parser_type(fid_parser_plugin_instance *instance,
   }
 }
 
-void get_output(fid_parser_plugin_instance *instance,
-                fid_parser_ecall_noarg_fn size_function,
-                fid_parser_ecall_output_fn output_function, uint8_t *buffer,
-                uint32_t capacity, uint32_t *required_size,
-                fid_parser_call_status *status) {
+void get_output(
+    fid_parser_plugin_instance *instance,
+    fid_parser_ecall_noarg_fn fid_parser_plugin_runtime_config::*size_member,
+    fid_parser_ecall_output_fn fid_parser_plugin_runtime_config::*output_member,
+    uint8_t *buffer, uint32_t capacity, uint32_t *required_size,
+    fid_parser_call_status *status) {
   if (required_size != NULL) {
     *required_size = 0;
   }
@@ -426,6 +459,10 @@ void get_output(fid_parser_plugin_instance *instance,
     if (!scope.entered()) {
       return;
     }
+    const fid_parser_ecall_noarg_fn size_function =
+        scope.config()->*size_member;
+    const fid_parser_ecall_output_fn output_function =
+        scope.config()->*output_member;
     uint32_t size = 0;
     sgx_status_t sgx_result =
         size_function(instance->enclave_id, &size);
@@ -473,17 +510,18 @@ void get_output(fid_parser_plugin_instance *instance,
 void get_enclave_hash(fid_parser_plugin_instance *instance, uint8_t *buffer,
                       uint32_t capacity, uint32_t *required_size,
                       fid_parser_call_status *status) {
-  get_output(instance, g_config->get_enclave_hash_size,
-             g_config->get_enclave_hash, buffer, capacity, required_size,
-             status);
+  get_output(instance, &fid_parser_plugin_runtime_config::get_enclave_hash_size,
+             &fid_parser_plugin_runtime_config::get_enclave_hash, buffer,
+             capacity, required_size, status);
 }
 
 void get_analyze_result(fid_parser_plugin_instance *instance, uint8_t *buffer,
                         uint32_t capacity, uint32_t *required_size,
                         fid_parser_call_status *status) {
-  get_output(instance, g_config->get_analyze_result_size,
-             g_config->get_analyze_result, buffer, capacity, required_size,
-             status);
+  get_output(instance,
+             &fid_parser_plugin_runtime_config::get_analyze_result_size,
+             &fid_parser_plugin_runtime_config::get_analyze_result, buffer,
+             capacity, required_size, status);
 }
 
 fid_parser_plugin_api make_api(
@@ -845,25 +883,31 @@ extern "C" void fflush_ocall(uint32_t stream) {
 }
 
 extern "C" void fread_ocall(void *ptr, std::size_t size, uint32_t stream) {
-  if (ptr != NULL && size != 0) {
+  const std::size_t max_streamsize =
+      static_cast<std::size_t>(std::numeric_limits<std::streamsize>::max());
+  if (ptr != NULL && size != 0 && size <= max_streamsize) {
     std::memset(ptr, 0, size);
   }
   try {
     fid_parser_plugin_instance *instance = active_instance();
     if (instance == NULL || (ptr == NULL && size != 0) ||
-        instance->files.count(stream) == 0) return;
-    instance->files[stream]->read(static_cast<char *>(ptr), size);
+        size > max_streamsize || instance->files.count(stream) == 0) return;
+    instance->files[stream]->read(static_cast<char *>(ptr),
+                                  static_cast<std::streamsize>(size));
   } catch (...) {
   }
 }
 
 extern "C" void fwrite_ocall(const void *ptr, std::size_t size,
                               uint32_t stream) {
+  const std::size_t max_streamsize =
+      static_cast<std::size_t>(std::numeric_limits<std::streamsize>::max());
   try {
     fid_parser_plugin_instance *instance = active_instance();
     if (instance == NULL || (ptr == NULL && size != 0) ||
-        instance->files.count(stream) == 0) return;
-    instance->files[stream]->write(static_cast<const char *>(ptr), size);
+        size > max_streamsize || instance->files.count(stream) == 0) return;
+    instance->files[stream]->write(static_cast<const char *>(ptr),
+                                   static_cast<std::streamsize>(size));
   } catch (...) {
   }
 }
@@ -977,7 +1021,11 @@ extern "C" uint32_t remove_key_ocall(const uint8_t *key) {
   try {
     fid_parser_plugin_instance *instance = active_instance();
     if (instance == NULL || key == NULL) return kHostCallbackError;
-    instance->storage.erase(storage_key(key));
+    auto it = instance->storage.find(storage_key(key));
+    if (it != instance->storage.end()) {
+      instance->storage_total_bytes -= it->second.size();
+      instance->storage.erase(it);
+    }
     return 0;
   } catch (...) {
     return kHostCallbackError;
@@ -987,16 +1035,34 @@ extern "C" uint32_t remove_key_ocall(const uint8_t *key) {
 extern "C" uint32_t write_to_storage_ocall(const uint8_t *key,
                                              const uint8_t *value,
                                              std::size_t len) {
+  constexpr std::size_t kMaxStorageEntries = 4096;
+  constexpr std::size_t kMaxStorageValueSize = 16U * 1024U * 1024U;
+  constexpr std::size_t kMaxStorageTotalBytes = 64U * 1024U * 1024U;
   try {
     fid_parser_plugin_instance *instance = active_instance();
-    if (instance == NULL || key == NULL || (value == NULL && len != 0))
+    if (instance == NULL || key == NULL || (value == NULL && len != 0) ||
+        len > kMaxStorageValueSize) {
       return kHostCallbackError;
-    if (len == 0) {
-      instance->storage[storage_key(key)].clear();
-    } else {
-      instance->storage[storage_key(key)] =
-          std::vector<uint8_t>(value, value + len);
     }
+    const std::array<uint8_t, 32> sk = storage_key(key);
+    auto it = instance->storage.find(sk);
+    const std::size_t prev_len =
+        (it != instance->storage.end()) ? it->second.size() : 0;
+    if (it == instance->storage.end() &&
+        instance->storage.size() >= kMaxStorageEntries) {
+      return kHostCallbackError;
+    }
+    const std::size_t next_total = instance->storage_total_bytes - prev_len;
+    if (len > kMaxStorageTotalBytes ||
+        next_total > kMaxStorageTotalBytes - len) {
+      return kHostCallbackError;
+    }
+    if (len == 0) {
+      instance->storage[sk].clear();
+    } else {
+      instance->storage[sk] = std::vector<uint8_t>(value, value + len);
+    }
+    instance->storage_total_bytes = next_total + len;
     return 0;
   } catch (...) {
     return kHostCallbackError;

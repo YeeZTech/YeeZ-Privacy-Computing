@@ -8,6 +8,7 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <glog/logging.h>
 #include <memory>
 #include <mutex>
@@ -209,8 +210,13 @@ void fflush_ocall(uint32_t stream) {
 }
 
 void fread_ocall(void *ptr, size_t size, uint32_t stream) {
-  if (ptr == nullptr && size > 0) {
+  const auto max_streamsize =
+      static_cast<size_t>(std::numeric_limits<std::streamsize>::max());
+  if ((ptr == nullptr && size > 0) || size > max_streamsize) {
     return;
+  }
+  if (ptr != nullptr && size > 0) {
+    std::memset(ptr, 0, size);
   }
   std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
@@ -221,7 +227,9 @@ void fread_ocall(void *ptr, size_t size, uint32_t stream) {
 }
 
 void fwrite_ocall(const void *ptr, size_t size, uint32_t stream) {
-  if (ptr == nullptr && size > 0) {
+  const auto max_streamsize =
+      static_cast<size_t>(std::numeric_limits<std::streamsize>::max());
+  if ((ptr == nullptr && size > 0) || size > max_streamsize) {
     return;
   }
   std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
@@ -257,7 +265,7 @@ int64_t ftellg_ocall(uint32_t stream) {
   std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
-    return 0;
+    return -1;
   }
   return static_cast<int64_t>(it->second->tellg());
 }
@@ -286,7 +294,7 @@ int64_t ftellp_ocall(uint32_t stream) {
   std::lock_guard<std::mutex> lock(ypc::g_cxx_files_mutex);
   auto it = ypc::g_cxx_files.find(stream);
   if (it == ypc::g_cxx_files.end()) {
-    return 0;
+    return -1;
   }
   return static_cast<int64_t>(it->second->tellp());
 }
