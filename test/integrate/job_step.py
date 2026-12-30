@@ -1,13 +1,29 @@
 import common
 import commonjs
 import json
+import os
+
+
+def _resolve_parser_registry_dir():
+    env_dir = os.environ.get("YPC_PARSER_REGISTRY_DIR")
+    if env_dir and os.path.isdir(env_dir):
+        return env_dir
+    is_debug = bool(common.debug_postfix())
+    candidates = [
+        os.path.join(common.sdk_dir, "build", "debug" if is_debug else "prerelease", "fidelius", "parser-registry.d"),
+        os.path.join(common.sdk_dir, "build", "release", "fidelius", "parser-registry.d"),
+        os.path.join(common.sdk_dir, "fidelius", "parser-registry.d"),
+    ]
+    for path in candidates:
+        if os.path.isdir(path):
+            return path
+    return ""
 
 
 class job_step:
     def gen_key(crypto, shukey_file):
         param = {
             "crypto": crypto,
-            "gen-key": "",
             "gen-key": "",
             "no-password": "",
             "output": shukey_file
@@ -118,6 +134,10 @@ class job_step:
             "input": parser_input_file,
             "output": parser_output_file
         }
+        reg_dir = _resolve_parser_registry_dir()
+        if reg_dir:
+            param["parser-registry-dir"] = reg_dir
+            param["no-default-parser-registry"] = "" 
         r = common.fid_analyzer(**param)
         print("done fid_analyzer with cmd: {}".format(r[0]))
         try:

@@ -56,7 +56,7 @@ class multistream_job_offchain:
         enclave_hash = job_step.read_parser_hash(self.parser_url)
         forward_result = data_url + ".shukey.foward.json"
         data_forward_json = job_step.forward_message(
-            self.crypto, data_key_file, pkey, "", forward_result)
+            self.crypto, data_key_file, pkey, enclave_hash, forward_result)
         self.all_outputs.append(forward_result)
 
         input_obj = {

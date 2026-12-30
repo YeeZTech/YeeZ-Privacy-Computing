@@ -28,3 +28,4 @@ if __name__ == "__main__":
     cj.run()
 
     print("result is : ", cj.result)
+    assert cj.result and len(cj.result) > 0, "expected non-empty findperson result"

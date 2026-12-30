@@ -57,11 +57,11 @@ class classic_job:
         pkey = key['public-key']
         summary['tee-pkey'] = key['public-key']
 
-        # 3. call terminus to generate forward message
+        # 3. call terminus to generate forward message bound to target enclave_hash
+        enclave_hash = job_step.read_parser_hash(self.parser_url)
         forward_result = self.name + ".shukey.foward.json"
         data_forward_json = job_step.forward_message(
-            self.crypto, data_key_file, pkey, "", forward_result)
-        enclave_hash = job_step.read_parser_hash(self.parser_url)
+            self.crypto, data_key_file, pkey, enclave_hash, forward_result)
         self.all_outputs.append(forward_result)
 
         # 4.0 call terminus to generate forward message
@@ -76,6 +76,17 @@ class classic_job:
             self.crypto, self.input, key_file, param_output_url, self.config)
         summary['analyzer-input'] = param_json["encrypted-input"]
         self.all_outputs.append(param_output_url)
+
+        # 4.2 generate data allowance required by default policy
+        param_hash_output_url = self.name + "_param.hash"
+        param_hash = job_step.hash_256(
+            self.crypto, self.input, 'text', param_hash_output_url, self.config)
+        self.all_outputs.append(param_hash_output_url)
+        allowance_output = self.name + "_allowance.json"
+        allowance_json = job_step.generate_allowance(
+            self.crypto, param_hash, data_key_file, enclave_hash, pkey, data_hash, allowance_output)
+        allowances = [allowance_json]
+        self.all_outputs.append(allowance_output)
 
         # 5. call fid_analyzer
         input_obj = {
@@ -94,7 +105,7 @@ class classic_job:
         parser_input_file = self.name + "parser_input.json"
         parser_output_file = self.name + "parser_output.json"
         result_json = job_step.fid_analyzer(shukey_json, rq_forward_json, enclave_hash, input_data,
-                                            self.parser_url, pkey, {}, self.crypto, param_json, [], parser_input_file, parser_output_file)
+                                            self.parser_url, pkey, {}, self.crypto, param_json, allowances, parser_input_file, parser_output_file)
 
         summary['encrypted-result'] = result_json["encrypted_result"]
         summary["result-signature"] = result_json["result_signature"]

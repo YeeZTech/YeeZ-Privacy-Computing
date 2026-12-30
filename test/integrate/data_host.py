@@ -58,11 +58,11 @@ class classic_job:
         pkey = key['public-key']
         summary['tee-pkey'] = key['public-key']
 
-        # 3. call terminus to generate forward message
+        # 3. call terminus to generate forward message bound to target enclave_hash
+        enclave_hash = job_step.read_parser_hash(self.parser_url)
         forward_result = self.name + ".shukey.foward.json"
         data_forward_json = job_step.forward_message(
-            self.crypto, data_key_file, pkey, "", forward_result)
-        enclave_hash = job_step.read_parser_hash(self.parser_url)
+            self.crypto, data_key_file, pkey, enclave_hash, forward_result)
         self.all_outputs.append(forward_result)
 
         # 4.0 call terminus to generate forward message

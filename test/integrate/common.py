@@ -49,6 +49,7 @@ def fid_keymgr_list(crypto="stdeth"):
     output = execute_cmd("{} --list".format(cmd))
     ls = output.split("\n")
     tkeyid = ''
+    tpkey = ''
     keys = {}
 
     for l in ls:
@@ -56,11 +57,14 @@ def fid_keymgr_list(crypto="stdeth"):
         if l.startswith(">> key "):
             ks = l.split(":")
             tkeyid = ks[1].strip()
-        if l.startswith("public key:"):
+            tpkey = ''
+        elif l.startswith("public key:"):
             ks = l.split(":")
             pkey = ks[1].strip()
-            if pkey.startswith(tkeyid):
-                keys[tkeyid] = pkey
+            if tkeyid and pkey.startswith(tkeyid):
+                tpkey = pkey
+        elif "Check key pair valid" in l and tkeyid and tpkey:
+            keys[tkeyid] = tpkey
 
     return keys
 
