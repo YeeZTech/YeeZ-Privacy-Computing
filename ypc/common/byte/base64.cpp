@@ -249,7 +249,11 @@ static std::string decode(String encoded_string, bool remove_linebreaks) {
         ret.push_back(static_cast<std::string::value_type>(
             ((pos_of_char_2 & 0x03) << 6) +
             pos_of_char(encoded_string[pos + 3])));
+      } else if (pos + 4 < length_of_string) {
+        throw std::runtime_error("Input is not valid base64-encoded data.");
       }
+    } else if (pos + 4 < length_of_string) {
+      throw std::runtime_error("Input is not valid base64-encoded data.");
     }
 
     pos += 4;

@@ -35,7 +35,7 @@ std::ostream &operator<<(std::ostream &os, const iris_item_t &obj) {
   return os;
 }
 
-TEST(json_to_data_batch, basic) {
+TEST(json_to_data_batch, DISABLED_basic) {
   hpda::extractor::paged_https_extractor phe(
       "https://asresearch.io", "/iris-data?", 85,
       [](const std::string &prefix, int next_index, int page_limit) {

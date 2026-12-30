@@ -8,7 +8,7 @@ def _resolve_parser_registry_dir():
     env_dir = os.environ.get("YPC_PARSER_REGISTRY_DIR")
     if env_dir and os.path.isdir(env_dir):
         return env_dir
-    is_debug = bool(common.debug_postfix())
+    is_debug = common.is_sim_mode()
     candidates = [
         os.path.join(common.sdk_dir, "build", "debug" if is_debug else "prerelease", "fidelius", "parser-registry.d"),
         os.path.join(common.sdk_dir, "build", "release", "fidelius", "parser-registry.d"),

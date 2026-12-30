@@ -27,10 +27,14 @@ def execute_cmd(cmd):
     return p.stdout.read().decode('utf-8', errors='ignore')
 
 
-def debug_postfix():
+def is_sim_mode():
     cmd = 'ldd {}/keymgr_tool | grep libsgx_urts'.format(bin_dir)
     output = execute_cmd(cmd)
-    return project.debug_postfix() if 'sim' in output else str()
+    return 'sim' in output
+
+
+def debug_postfix():
+    return project.debug_postfix() if is_sim_mode() else str()
 
 
 def fid_keymgr_create(user_id, crypto="stdeth"):

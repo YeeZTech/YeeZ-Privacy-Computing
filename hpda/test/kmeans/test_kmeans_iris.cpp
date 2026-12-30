@@ -78,7 +78,7 @@ iris_item_t km_convert_to_iris(const std::string &str) {
 // return os;
 //}
 
-TEST(kmeans_iris, basic) {
+TEST(kmeans_iris, DISABLED_basic) {
   hpda::extractor::paged_https_extractor phe(
       "https://asresearch.io", "/iris-data?", 30,
       [](const std::string &prefix, int next_index, int page_limit) {
@@ -121,5 +121,34 @@ TEST(kmeans_iris, basic) {
   LOG(INFO) << "engine.run() end";
   for (auto it : mo.values()) {
     std::cout << it.get<species>() << ", " << it.get<iid>() << std::endl;
+  }
+}
+
+TEST(kmeans_iris, offline_iris_clustering) {
+  hpda::extractor::internal::raw_data_impl<std::string> rd;
+  hpda::engine engine;
+  rd.set_engine(&engine);
+  rd.add_data(
+      R"({"data": ["5.1,3.5,1.4,0.2,Iris-setosa", "4.9,3.0,1.4,0.2,Iris-setosa", "4.7,3.2,1.3,0.2,Iris-setosa", "7.0,3.2,4.7,1.4,Iris-versicolor", "6.4,3.2,4.5,1.5,Iris-versicolor", "6.9,3.1,4.9,1.5,Iris-versicolor", "6.3,3.3,6.0,2.5,Iris-virginica", "5.8,2.7,5.1,1.9,Iris-virginica", "7.1,3.0,5.9,2.1,Iris-virginica"]})");
+
+  hpda::processor::json_to_data_batch<iris_data, species> trans(
+      &rd,
+      [](const boost::property_tree::ptree &ptree)
+          -> const boost::property_tree::ptree & {
+        return ptree.get_child("data");
+      },
+      km_convert_to_iris);
+
+  hpda::algorithm::kmeans::kmeans_processor<hpda::ntobject<iris_data, species>,
+                                            iris_data, double, iid>
+      km(&trans, 3, 0.001);
+  hpda::output::memory_output<iris_data, species, iid> mo(
+      km.data_with_cluster_stream());
+  engine.run();
+
+  ASSERT_EQ(mo.values().size(), 9u);
+  for (const auto &it : mo.values()) {
+    EXPECT_GE(it.get<iid>(), 0);
+    EXPECT_LT(it.get<iid>(), 3);
   }
 }

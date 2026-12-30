@@ -132,9 +132,15 @@ uint32_t next_data_batch(const uint8_t *data_hash, uint32_t hash_size,
 
 TEST(test_sgx_file, inside_blockfile) {
   g_parser.reset(new parser());
-  g_parser->parse("/lib/file_operator.signed.so", ypc::bytes());
+  uint32_t ret = g_parser->parse("/lib/file_operator.signed.so", ypc::bytes());
+  EXPECT_EQ(ret, ypc::success);
   auto res = g_parser->result();
+  EXPECT_EQ(res, ypc::bytes("hello!"));
   LOG(INFO) << "ret: " << std::string((const char *)res.data(), res.size());
+  std::remove("tf1_in_sgx");
+  std::remove("tf2_in_sgx");
+  std::remove("tf3_in_sgx");
+  std::remove("tf4_in_sgx");
 }
 
 typedef ypc::blockfile<0x29384792, 1, 1024, 16> bft;
@@ -143,9 +149,12 @@ TEST(test_sgx_file, blockfile_out_gen_read_in) {
   bft f;
   ypc::bytes data_hash = test_m_data(f, "tsf1_out", 150, 102);
   LOG(INFO) << "gen data done " << data_hash;
-  // ypc::bytes data_hash = test_m_data(f, "tsf1_out", 15, 10);
   g_parser.reset(new parser());
-  g_parser->parse("/lib/file_operator_read.signed.so", data_hash);
+  uint32_t ret =
+      g_parser->parse("/lib/file_operator_read.signed.so", data_hash);
+  EXPECT_EQ(ret, ypc::success);
+  EXPECT_EQ(g_parser->result(), ypc::bytes("hello!"));
+  std::remove("tsf1_out");
 }
 
 template <typename FT> ypc::bytes read_data(FT &f, const char *name) {
@@ -173,9 +182,13 @@ template <typename FT> ypc::bytes read_data(FT &f, const char *name) {
 
 TEST(test_sgx_file, blockfile_in_gen_read_out) {
   g_parser.reset(new parser());
-  g_parser->parse("/lib/file_operator_write.signed.so", ypc::bytes());
+  uint32_t ret =
+      g_parser->parse("/lib/file_operator_write.signed.so", ypc::bytes());
+  EXPECT_EQ(ret, ypc::success);
   ypc::bytes hash = g_parser->result();
+  EXPECT_FALSE(hash.empty());
   bft f;
   ypc::bytes actual_hash = read_data(f, "tsf_in_sgx");
-  EXPECT_TRUE(hash == actual_hash);
+  EXPECT_EQ(hash, actual_hash);
+  std::remove("tsf_in_sgx");
 }

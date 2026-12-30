@@ -23,7 +23,7 @@ install(EXPORT mod_hpda
 
 add_version(hpda)
 
-if(SGX_MODE STREQUAL "Debug")
+if(YPC_BUILD_TESTS)
   add_subdirectory(test)
   #add_subdirectory(example)
 endif()
