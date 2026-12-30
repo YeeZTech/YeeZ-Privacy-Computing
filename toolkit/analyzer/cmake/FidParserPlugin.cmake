@@ -31,6 +31,8 @@ include("${FID_PARSER_EDL_FINGERPRINT_HELPER}")
 # Module ID of the stock eparser contract shipped with YPC.  Framework code
 # never names it; it only asks to have an enclave tagged.
 set(FID_STANDARD_PARSER_MODULE_ID "fidelius.eparser.v1")
+set(FID_REGISTRY_SIGN_KEY "" CACHE FILEPATH
+    "Optional PEM private key path used at build/install time to sign parser registry fragments")
 
 function(_fid_parser_runtime_target output)
   if(TARGET fid_parser_plugin_runtime)
@@ -193,7 +195,7 @@ function(add_fid_parser_plugin)
 endfunction()
 
 function(fid_register_parser_enclave)
-  set(options EXCLUDE_FROM_ALL OPTIONAL_INSTALL)
+  set(options EXCLUDE_FROM_ALL OPTIONAL_INSTALL NO_INSTALL_REGISTRY)
   set(one_value NAME MODULE_ID ENCLAVE EDL)
   set(multi_value DEPENDS EDL_SEARCH_PATHS)
   cmake_parse_arguments(FID "${options}" "${one_value}" "${multi_value}" ${ARGN})
@@ -238,11 +240,17 @@ function(fid_register_parser_enclave)
     add_custom_target(${fragment_stem}-parser-registry ALL
       DEPENDS "${fragment}")
   endif()
-  if(FID_OPTIONAL_INSTALL)
-    install(FILES "${fragment}"
-      DESTINATION "share/fidelius/parser-registry.d" OPTIONAL)
-  else()
-    install(FILES "${fragment}"
-      DESTINATION "share/fidelius/parser-registry.d")
+  if(NOT FID_NO_INSTALL_REGISTRY)
+    set(_install_files "${fragment}")
+    if(NOT "${FID_REGISTRY_SIGN_KEY}" STREQUAL "")
+      list(APPEND _install_files "${fragment}.sig")
+    endif()
+    if(FID_OPTIONAL_INSTALL)
+      install(FILES ${_install_files}
+        DESTINATION "share/fidelius/parser-registry.d" OPTIONAL)
+    else()
+      install(FILES ${_install_files}
+        DESTINATION "share/fidelius/parser-registry.d")
+    endif()
   endif()
 endfunction()

@@ -51,15 +51,16 @@ target_include_directories(stbox_gmssl_t PUBLIC
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/ypc/stbox>"
 )
 
-install(TARGETS stbox_gmssl_t EXPORT mod_gmssl_t
+install(TARGETS stbox_gmssl_t EXPORT mod_stbox_gmssl_t
   DESTINATION "${lib_install_dir}"
-  COMPONENT c_stbox_common OPTIONAL
+  COMPONENT gmssl_t
   )
 
 
-install(EXPORT mod_gmssl_t
+install(EXPORT mod_stbox_gmssl_t
   DESTINATION "${config_install_dir}/stbox"
-  NAMESPACE "${namespace}")
+  NAMESPACE "${namespace}"
+  COMPONENT gmssl_t)
 
 endif()
 

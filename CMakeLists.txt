@@ -119,6 +119,11 @@ endif()
 
 set(YPC_EFFECTIVE_KEYMGR_MRSIGNER "${YPC_TRUSTED_KEYMGR_MRSIGNER}")
 set(YPC_EFFECTIVE_APPLET_MRSIGNER "${YPC_TRUSTED_APPLET_MRSIGNER}")
+foreach(_mrs_var YPC_EFFECTIVE_KEYMGR_MRSIGNER YPC_EFFECTIVE_APPLET_MRSIGNER)
+  if(NOT "${${_mrs_var}}" STREQUAL "" AND NOT "${${_mrs_var}}" MATCHES "^[0-9a-fA-F]{64}$")
+    message(FATAL_ERROR "${_mrs_var} must be exactly 64 hex characters, got '${${_mrs_var}}'")
+  endif()
+endforeach()
 if(SGX_FOUND AND NOT (SGX_HW AND SGX_MODE STREQUAL "Release"))
   _ypc_resolve_signing_key("KEYMGR" _ypc_km_pem)
   _ypc_resolve_signing_key("APPLET" _ypc_ap_pem)
@@ -204,10 +209,17 @@ configure_package_config_file("cmake/Config.cmake.in"
 
 install(DIRECTORY include/hpda include/toolkit include/ypc
   DESTINATION "${include_install_dir}")
+install(DIRECTORY vendor/fflib/include/ff
+  DESTINATION "${include_install_dir}")
 
 message(STATUS "--------SGX_MODE: " ${SGX_MODE})
 message(STATUS "--------SGX_HW: " ${SGX_HW})
 add_subdirectory(vendor/pybind11)
+
+if(SGX_MODE STREQUAL "Debug")
+  include(GTest)
+  enable_testing()
+endif()
 
 add_subdirectory(ypc)
 add_subdirectory(hpda)
@@ -216,8 +228,6 @@ add_subdirectory(example)
 endif()
 
 if(SGX_MODE STREQUAL "Debug")
-  include(GTest)
-  enable_testing()
   add_subdirectory(test)
 endif()
 

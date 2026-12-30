@@ -23,5 +23,6 @@ install(EXPORT mod_terminus
   COMPONENT terminus
   )
 
+add_version(terminus)
 AddClangTidy(terminus)
 EnableCoverage(terminus)

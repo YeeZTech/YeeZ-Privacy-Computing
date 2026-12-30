@@ -74,7 +74,7 @@ function(add_ypc_applet target)
     "${YPC_INCLUDE_DIR}/ypc/stbox/")
   add_enclave_library(${target} SRCS ${ADD_YPC_APPLET_SRCS}
     EDL ${YPC_INCLUDE_DIR}/ypc/edl/eparser.edl
-    EDL_SEARCH_PATHS ${YPC_INCLUDE_DIR}/ypc/edl/util/:${YPC_INCLUDE_DIR}/ypc/edl/:${YPC_INCLUDE_DIR}/ypc/stbox/
+    EDL_SEARCH_PATHS ${YPC_INCLUDE_DIR}:${YPC_INCLUDE_DIR}/ypc/edl/util/:${YPC_INCLUDE_DIR}/ypc/edl/:${YPC_INCLUDE_DIR}/ypc/stbox/
     EDL_DEPENDS ${applet_edl_fingerprint_DEPENDENCIES}
     ${_ypc_lds_args}
   )

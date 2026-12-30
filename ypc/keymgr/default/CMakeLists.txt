@@ -31,4 +31,4 @@ install(TARGETS keymgr_tool
 
 AddClangTidy(keymgr_module)
 AddClangTidy(keymgr_tool)
-add_version(keymgr)
+add_version(keymgr_module)

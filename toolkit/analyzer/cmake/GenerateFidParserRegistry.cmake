@@ -18,6 +18,41 @@ function(_fid_set_registry_mode path mode)
   endif()
 endfunction()
 
+function(_fid_sign_registry_fragment target_file sign_key)
+  find_program(FID_OPENSSL_EXECUTABLE NAMES openssl)
+  if(NOT FID_OPENSSL_EXECUTABLE)
+    message(FATAL_ERROR "openssl is required to sign parser registry fragments")
+  endif()
+  set(sig_temp "${target_file}.sig.tmp")
+  execute_process(
+    COMMAND "${FID_OPENSSL_EXECUTABLE}" pkey -in "${sign_key}" -text -noout
+    OUTPUT_VARIABLE key_text
+    ERROR_VARIABLE key_err
+    RESULT_VARIABLE key_rc)
+  if(NOT key_rc EQUAL 0)
+    message(FATAL_ERROR "Failed to inspect signing key ${sign_key}: ${key_err}")
+  endif()
+  if(key_text MATCHES "ED25519|ED448")
+    execute_process(
+      COMMAND "${FID_OPENSSL_EXECUTABLE}" pkeyutl -sign -rawin
+        -inkey "${sign_key}" -in "${target_file}" -out "${sig_temp}"
+      RESULT_VARIABLE sign_result
+      ERROR_VARIABLE sign_error)
+  else()
+    execute_process(
+      COMMAND "${FID_OPENSSL_EXECUTABLE}" dgst -sha256
+        -sign "${sign_key}" -out "${sig_temp}" "${target_file}"
+      RESULT_VARIABLE sign_result
+      ERROR_VARIABLE sign_error)
+  endif()
+  if(NOT sign_result EQUAL 0)
+    file(REMOVE "${sig_temp}")
+    message(FATAL_ERROR "Failed to sign ${target_file}: ${sign_error}")
+  endif()
+  file(RENAME "${sig_temp}" "${target_file}.sig")
+  _fid_set_registry_mode("${target_file}.sig" 0644)
+endfunction()
+
 foreach(required FID_REGISTRY_KIND FID_REGISTRY_OUTPUT MODULE_ID
                  EDL_FINGERPRINT)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
@@ -58,23 +93,7 @@ if(FID_REGISTRY_KIND STREQUAL "MODULE")
   file(RENAME "${registry_temp}" "${FID_REGISTRY_OUTPUT}")
   _fid_set_registry_mode("${FID_REGISTRY_OUTPUT}" 0644)
   if(DEFINED FID_REGISTRY_SIGN_KEY AND NOT "${FID_REGISTRY_SIGN_KEY}" STREQUAL "")
-    find_program(FID_OPENSSL_EXECUTABLE NAMES openssl)
-    if(NOT FID_OPENSSL_EXECUTABLE)
-      message(FATAL_ERROR "openssl is required to sign parser registry fragments")
-    endif()
-    set(sig_temp "${FID_REGISTRY_OUTPUT}.sig.tmp")
-    execute_process(
-      COMMAND "${FID_OPENSSL_EXECUTABLE}" dgst -sha256
-        -sign "${FID_REGISTRY_SIGN_KEY}"
-        -out "${sig_temp}" "${FID_REGISTRY_OUTPUT}"
-      RESULT_VARIABLE sign_result
-      ERROR_VARIABLE sign_error)
-    if(NOT sign_result EQUAL 0)
-      file(REMOVE "${sig_temp}")
-      message(FATAL_ERROR "Failed to sign ${FID_REGISTRY_OUTPUT}: ${sign_error}")
-    endif()
-    file(RENAME "${sig_temp}" "${FID_REGISTRY_OUTPUT}.sig")
-    _fid_set_registry_mode("${FID_REGISTRY_OUTPUT}.sig" 0644)
+    _fid_sign_registry_fragment("${FID_REGISTRY_OUTPUT}" "${FID_REGISTRY_SIGN_KEY}")
   endif()
 elseif(FID_REGISTRY_KIND STREQUAL "ENCLAVE")
   foreach(required ENCLAVE_FILE SGX_SIGNER ENCLAVE_NAME)
@@ -127,31 +146,35 @@ elseif(FID_REGISTRY_KIND STREQUAL "ENCLAVE")
   string(TOLOWER "${mrenclave}" mrenclave)
   # Extract MRSIGNER, ProdID, ISVSVN, and Debug bit from SIGSTRUCT CSS file
   find_program(FID_PYTHON3_EXECUTABLE NAMES python3)
-  set(mrsigner "")
-  set(isv_prod_id "0")
-  set(isv_svn "0")
-  set(enclave_debug "false")
-  if(FID_PYTHON3_EXECUTABLE AND EXISTS "${css_file}")
-    execute_process(
-      COMMAND "${FID_PYTHON3_EXECUTABLE}" -c
-        "import hashlib, struct, sys; css = open(sys.argv[1], 'rb').read(); assert len(css) >= 1028; mrsigner = hashlib.sha256(css[128:512]).hexdigest(); body = css[900:1028]; flags = struct.unpack_from('<Q', body, 28)[0]; prod_id, svn = struct.unpack_from('<HH', body, 124); print(mrsigner, prod_id, svn, 'true' if (flags & 2) else 'false')"
-        "${css_file}"
-      OUTPUT_VARIABLE css_meta
-      ERROR_VARIABLE css_err
-      RESULT_VARIABLE css_rc
-      OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(css_rc EQUAL 0)
-      string(REPLACE " " ";" css_parts "${css_meta}")
-      list(LENGTH css_parts css_part_count)
-      if(css_part_count EQUAL 4)
-        list(GET css_parts 0 mrsigner)
-        list(GET css_parts 1 isv_prod_id)
-        list(GET css_parts 2 isv_svn)
-        list(GET css_parts 3 enclave_debug)
-      endif()
-    endif()
+  if(NOT FID_PYTHON3_EXECUTABLE)
+    file(REMOVE "${dump_file}" "${css_file}")
+    message(FATAL_ERROR "python3 is required to extract SGX SIGSTRUCT metadata")
   endif()
+  if(NOT EXISTS "${css_file}")
+    file(REMOVE "${dump_file}" "${css_file}")
+    message(FATAL_ERROR "sgx_sign dump did not produce CSS file: ${css_file}")
+  endif()
+  execute_process(
+    COMMAND "${FID_PYTHON3_EXECUTABLE}" -c
+      "import hashlib, struct, sys; css = open(sys.argv[1], 'rb').read(); assert len(css) >= 1028; mrsigner = hashlib.sha256(css[128:512]).hexdigest(); body = css[900:1028]; flags = struct.unpack_from('<Q', body, 28)[0]; prod_id, svn = struct.unpack_from('<HH', body, 124); print(mrsigner, prod_id, svn, 'true' if (flags & 2) else 'false')"
+      "${css_file}"
+    OUTPUT_VARIABLE css_meta
+    ERROR_VARIABLE css_err
+    RESULT_VARIABLE css_rc
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
   file(REMOVE "${dump_file}" "${css_file}")
+  if(NOT css_rc EQUAL 0)
+    message(FATAL_ERROR "Failed to parse SGX SIGSTRUCT metadata for ${ENCLAVE_FILE}: ${css_err}")
+  endif()
+  string(REPLACE " " ";" css_parts "${css_meta}")
+  list(LENGTH css_parts css_part_count)
+  if(NOT css_part_count EQUAL 4)
+    message(FATAL_ERROR "Unexpected SGX SIGSTRUCT metadata output for ${ENCLAVE_FILE}: ${css_meta}")
+  endif()
+  list(GET css_parts 0 mrsigner)
+  list(GET css_parts 1 isv_prod_id)
+  list(GET css_parts 2 isv_svn)
+  list(GET css_parts 3 enclave_debug)
 
   _fid_json_escape("${ENCLAVE_NAME}" enclave_name_json)
   set(extra_meta "")
@@ -176,23 +199,7 @@ elseif(FID_REGISTRY_KIND STREQUAL "ENCLAVE")
   file(RENAME "${registry_temp}" "${FID_REGISTRY_OUTPUT}")
   _fid_set_registry_mode("${FID_REGISTRY_OUTPUT}" 0644)
   if(DEFINED FID_REGISTRY_SIGN_KEY AND NOT "${FID_REGISTRY_SIGN_KEY}" STREQUAL "")
-    find_program(FID_OPENSSL_EXECUTABLE NAMES openssl)
-    if(NOT FID_OPENSSL_EXECUTABLE)
-      message(FATAL_ERROR "openssl is required to sign parser registry fragments")
-    endif()
-    set(sig_temp "${FID_REGISTRY_OUTPUT}.sig.tmp")
-    execute_process(
-      COMMAND "${FID_OPENSSL_EXECUTABLE}" dgst -sha256
-        -sign "${FID_REGISTRY_SIGN_KEY}"
-        -out "${sig_temp}" "${FID_REGISTRY_OUTPUT}"
-      RESULT_VARIABLE sign_result
-      ERROR_VARIABLE sign_error)
-    if(NOT sign_result EQUAL 0)
-      file(REMOVE "${sig_temp}")
-      message(FATAL_ERROR "Failed to sign ${FID_REGISTRY_OUTPUT}: ${sign_error}")
-    endif()
-    file(RENAME "${sig_temp}" "${FID_REGISTRY_OUTPUT}.sig")
-    _fid_set_registry_mode("${FID_REGISTRY_OUTPUT}.sig" 0644)
+    _fid_sign_registry_fragment("${FID_REGISTRY_OUTPUT}" "${FID_REGISTRY_SIGN_KEY}")
   endif()
 else()
   message(FATAL_ERROR

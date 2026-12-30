@@ -36,7 +36,7 @@ function(AddCoverage target)
   target_link_options(${target} PUBLIC --coverage)
 
   add_custom_command(TARGET ${target} PRE_BUILD
-    COMMAND find ${CMAKE_BINARY_DIR} -type f -name '*.gcda' -exec rm {} +)
+    COMMAND find ${CMAKE_BINARY_DIR} -ignore_readdir_race -type f -name '*.gcda' -exec rm -f {} +)
   add_custom_target(${target}-coverage
     COMMAND $<TARGET_FILE:${target}>
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
@@ -50,6 +50,6 @@ function(EnableCoverage target)
     target_link_options(${target} PUBLIC --coverage)
 
     add_custom_command(TARGET ${target} PRE_BUILD
-      COMMAND find ${CMAKE_BINARY_DIR} -type f -name '*.gcda' -exec rm {} +)
+      COMMAND find ${CMAKE_BINARY_DIR} -ignore_readdir_race -type f -name '*.gcda' -exec rm -f {} +)
   endif()
 endfunction()

@@ -8,16 +8,16 @@ find_file(CENTOS_FOUND centos-release PATHS /etc)
 
 set(SGX_FOUND "NO")
 
-if(EXISTS SGX_DIR)
-    set(SGX_PATH ${SGX_DIR})
-elseif(EXISTS SGX_ROOT)
-    set(SGX_PATH ${SGX_ROOT})
-elseif(EXISTS $ENV{SGX_SDK})
-    set(SGX_PATH $ENV{SGX_SDK})
-elseif(EXISTS $ENV{SGX_DIR})
-    set(SGX_PATH $ENV{SGX_DIR})
-elseif(EXISTS $ENV{SGX_ROOT})
-    set(SGX_PATH $ENV{SGX_ROOT})
+if(DEFINED SGX_DIR AND NOT "${SGX_DIR}" STREQUAL "" AND EXISTS "${SGX_DIR}")
+    set(SGX_PATH "${SGX_DIR}")
+elseif(DEFINED SGX_ROOT AND NOT "${SGX_ROOT}" STREQUAL "" AND EXISTS "${SGX_ROOT}")
+    set(SGX_PATH "${SGX_ROOT}")
+elseif(DEFINED ENV{SGX_SDK} AND NOT "$ENV{SGX_SDK}" STREQUAL "" AND EXISTS "$ENV{SGX_SDK}")
+    set(SGX_PATH "$ENV{SGX_SDK}")
+elseif(DEFINED ENV{SGX_DIR} AND NOT "$ENV{SGX_DIR}" STREQUAL "" AND EXISTS "$ENV{SGX_DIR}")
+    set(SGX_PATH "$ENV{SGX_DIR}")
+elseif(DEFINED ENV{SGX_ROOT} AND NOT "$ENV{SGX_ROOT}" STREQUAL "" AND EXISTS "$ENV{SGX_ROOT}")
+    set(SGX_PATH "$ENV{SGX_ROOT}")
 else()
     set(SGX_PATH "/opt/intel/sgxsdk")
 endif()
@@ -100,15 +100,17 @@ if(SGX_FOUND)
         "Directory containing LVI-mitigated GNU binutils (as/ld)")
 
     if(CMAKE_SIZEOF_VOID_P EQUAL 4)
-        set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/lib32")
+        set(_ypc_sgx_libdir "lib32")
     else()
-        set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/lib64")
+        set(_ypc_sgx_libdir "lib64")
     endif()
+    set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/${_ypc_sgx_libdir}")
     set(SGX_MITIGATION_CFLAGS "")
     set(SGX_MITIGATION_LDFLAGS "")
 
     string(TOUPPER "${YPC_SGX_LVI_MITIGATION}" _ypc_lvi_mode)
-    if(NOT _ypc_lvi_mode STREQUAL "OFF")
+    # Intel SGX SDK only ships LVI-mitigated trusted libraries for HW mode (not *_sim).
+    if(SGX_HW AND NOT _ypc_lvi_mode STREQUAL "OFF")
         unset(_ypc_lvi_as)
         if(EXISTS "${YPC_LVI_BINUTILS_DIR}/as")
             set(_ypc_lvi_as "${YPC_LVI_BINUTILS_DIR}/as")
@@ -130,7 +132,7 @@ if(SGX_FOUND)
 
         set(_ypc_lvi_target_mode "")
         if(_ypc_lvi_mode STREQUAL "AUTO")
-            if(_ypc_as_has_lvi AND EXISTS "${SGX_PATH}/lib64/cve_2020_0551_load")
+            if(_ypc_as_has_lvi AND EXISTS "${SGX_PATH}/${_ypc_sgx_libdir}/cve_2020_0551_load")
                 set(_ypc_lvi_target_mode "LOAD")
             else()
                 message(WARNING
@@ -147,10 +149,10 @@ if(SGX_FOUND)
                     "'${_ypc_lvi_as}' lacks -mlfence-after-load support. Install Intel SGX "
                     "LVI mitigation binutils into ${YPC_LVI_BINUTILS_DIR}.")
             endif()
-            if(NOT EXISTS "${SGX_PATH}/lib64/cve_2020_0551_${_ypc_lvi_lower}")
+            if(NOT EXISTS "${SGX_PATH}/${_ypc_sgx_libdir}/cve_2020_0551_${_ypc_lvi_lower}")
                 message(FATAL_ERROR
                     "YPC_SGX_LVI_MITIGATION=${_ypc_lvi_mode} requested, but "
-                    "${SGX_PATH}/lib64/cve_2020_0551_${_ypc_lvi_lower} does not exist.")
+                    "${SGX_PATH}/${_ypc_sgx_libdir}/cve_2020_0551_${_ypc_lvi_lower} does not exist.")
             endif()
             set(_ypc_lvi_target_mode "${_ypc_lvi_mode}")
         else()
@@ -163,16 +165,18 @@ if(SGX_FOUND)
             set(SGX_MITIGATION_CFLAGS
                 "-B${_ypc_as_dir} -fcf-protection=none -mindirect-branch-register -mfunction-return=thunk-extern -fno-plt -Wa,-mlfence-after-load=yes -Wa,-mlfence-before-indirect-branch=memory -Wa,-mlfence-before-ret=shl")
             set(SGX_MITIGATION_LDFLAGS "-B${_ypc_as_dir}")
-            set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/lib64/cve_2020_0551_load")
+            set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/${_ypc_sgx_libdir}/cve_2020_0551_load")
             message(STATUS "Enabled Intel SGX LVI mitigation: LOAD (${SGX_TRUSTED_LIBRARY_PATH})")
         elseif(_ypc_lvi_target_mode STREQUAL "CF")
             get_filename_component(_ypc_as_dir "${_ypc_lvi_as}" DIRECTORY)
             set(SGX_MITIGATION_CFLAGS
                 "-B${_ypc_as_dir} -fcf-protection=none -mindirect-branch-register -mfunction-return=thunk-extern -fno-plt -Wa,-mlfence-before-indirect-branch=all -Wa,-mlfence-before-ret=shl")
             set(SGX_MITIGATION_LDFLAGS "-B${_ypc_as_dir}")
-            set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/lib64/cve_2020_0551_cf")
+            set(SGX_TRUSTED_LIBRARY_PATH "${SGX_PATH}/${_ypc_sgx_libdir}/cve_2020_0551_cf")
             message(STATUS "Enabled Intel SGX LVI mitigation: CF (${SGX_TRUSTED_LIBRARY_PATH})")
         endif()
+    elseif(NOT SGX_HW AND (_ypc_lvi_mode STREQUAL "LOAD" OR _ypc_lvi_mode STREQUAL "CF"))
+        message(STATUS "Skipping SGX LVI mitigation (${_ypc_lvi_mode}) in Simulation mode (SGX_HW=OFF)")
     endif()
 
     set(SGX_ENCLAVE_SECURITY_LINK_FLAGS
@@ -409,16 +413,11 @@ if(SGX_FOUND)
 
         add_library(${target} STATIC ${SGX_SRCS})
 
-        foreach(s IN LISTS SGX_SRCS)
-          get_filename_component(target_language "${s}" EXT)
-        endforeach()
-
-        if("${target_language}" STREQUAL ".c" OR "${target_language}" STREQUAL ".cc")
-          message(STATUS "use c for " ${target} " since lan is " ${target_language})
-          set_target_properties(${target} PROPERTIES COMPILE_FLAGS "${ENCLAVE_C_FLAGS}")
-        else()
-          set_target_properties(${target} PROPERTIES COMPILE_FLAGS "${ENCLAVE_CXX_FLAGS}")
-        endif()
+        separate_arguments(_sgx_enclave_c_opts UNIX_COMMAND "${ENCLAVE_C_FLAGS}")
+        separate_arguments(_sgx_enclave_cxx_opts UNIX_COMMAND "${ENCLAVE_CXX_FLAGS}")
+        target_compile_options(${target} PRIVATE
+          $<$<COMPILE_LANGUAGE:C>:${_sgx_enclave_c_opts}>
+          $<$<COMPILE_LANGUAGE:CXX>:${_sgx_enclave_cxx_opts}>)
 
         target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
@@ -435,8 +434,9 @@ if(SGX_FOUND)
     # sign the enclave, according to configurations one-step or two-step signing will be performed.
     # default one-step signing output enclave name is target.signed.so, change it with OUTPUT option.
     function(enclave_sign target)
+        set(optionArgs NO_INSTALL_REGISTRY)
         set(oneValueArgs KEY ROLE CONFIG OUTPUT)
-        cmake_parse_arguments("SGX" "" "${oneValueArgs}" "" ${ARGN})
+        cmake_parse_arguments("SGX" "${optionArgs}" "${oneValueArgs}" "" ${ARGN})
         if("${SGX_CONFIG}" STREQUAL "")
             message(FATAL_ERROR "${target}: SGX enclave config is not provided!")
         endif()
@@ -495,6 +495,10 @@ if(SGX_FOUND)
            PARSER_MODULE_ID AND PARSER_EDL AND
            NOT PARSER_MODULE_ID STREQUAL "PARSER_MODULE_ID-NOTFOUND" AND
            NOT PARSER_EDL STREQUAL "PARSER_EDL-NOTFOUND")
+            set(_fid_reg_extra_args)
+            if(SGX_NO_INSTALL_REGISTRY)
+                list(APPEND _fid_reg_extra_args NO_INSTALL_REGISTRY)
+            endif()
             if(SGX_HW AND SGX_MODE STREQUAL "Release")
                 fid_register_parser_enclave(
                     NAME ${target}
@@ -503,7 +507,8 @@ if(SGX_FOUND)
                     EDL "${PARSER_EDL}"
                     EDL_SEARCH_PATHS ${PARSER_EDL_SEARCH_PATHS}
                     DEPENDS ${target}-sign
-                    EXCLUDE_FROM_ALL OPTIONAL_INSTALL)
+                    EXCLUDE_FROM_ALL OPTIONAL_INSTALL
+                    ${_fid_reg_extra_args})
                 message(STATUS
                     "${target}: after sgx_sign catsig, build target "
                     "${target}-parser-registry and run install again")
@@ -514,7 +519,8 @@ if(SGX_FOUND)
                     ENCLAVE "${TARGET_OUTPUT_DIR}/${OUTPUT_NAME}"
                     EDL "${PARSER_EDL}"
                     EDL_SEARCH_PATHS ${PARSER_EDL_SEARCH_PATHS}
-                    DEPENDS ${target}-sign)
+                    DEPENDS ${target}-sign
+                    ${_fid_reg_extra_args})
             endif()
         endif()
 

@@ -99,9 +99,25 @@ SGX_SDK_PATH="${SGX_SDK:-/opt/intel/sgxsdk}"
 [[ -x "${SGX_SDK_PATH}/bin/x64/sgx_edger8r" ]] || \
   fail "Intel SGX SDK edger8r not found at ${SGX_SDK_PATH}/bin/x64/sgx_edger8r"
 
+CMAKE_EXTRA_ARGS=()
+for var in \
+  YPC_TRUSTED_KEYMGR_MRSIGNER \
+  YPC_TRUSTED_APPLET_MRSIGNER \
+  YPC_EXPECTED_KEYMGR_PROD_ID \
+  YPC_EXPECTED_APPLET_PROD_ID \
+  YPC_MIN_PEER_ISVSVN \
+  YPC_SGX_LVI_MITIGATION \
+  FID_REGISTRY_TRUSTED_PUBKEY_FILE \
+  FID_REGISTRY_SIGN_KEY; do
+  if [[ -n "${!var:-}" ]]; then
+    CMAKE_EXTRA_ARGS+=("-D${var}=${!var}")
+  fi
+done
+
 cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/usr
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  "${CMAKE_EXTRA_ARGS[@]}"
 cmake --build "${BUILD_DIR}" --parallel
 
 if [[ -n "${PREPARE_SIGNING_DIR}" ]]; then
@@ -115,8 +131,12 @@ if [[ -n "${PREPARE_SIGNING_DIR}" ]]; then
   exit 0
 fi
 
-[[ -f "${SIGNING_DIR}/public_key.pem" ]] || \
-  fail "missing signing public key: ${SIGNING_DIR}/public_key.pem"
+KEYMGR_PUBLIC_KEY="${SIGNING_DIR}/keymgr_public_key.pem"
+if [[ ! -f "${KEYMGR_PUBLIC_KEY}" ]]; then
+  KEYMGR_PUBLIC_KEY="${SIGNING_DIR}/public_key.pem"
+fi
+[[ -f "${KEYMGR_PUBLIC_KEY}" ]] || \
+  fail "missing signing public key: ${SIGNING_DIR}/keymgr_public_key.pem (or public_key.pem)"
 for index in "${!SIGNED_ENCLAVES[@]}"; do
   enclave="${SIGNED_ENCLAVES[${index}]}"
   config="${ROOT_DIR}/${SIGNED_ENCLAVE_CONFIGS[${index}]}"
@@ -131,7 +151,7 @@ for index in "${!SIGNED_ENCLAVES[@]}"; do
     -enclave "${unsigned_enclave}" \
     -config "${config}" \
     -out "${ROOT_DIR}/lib/${enclave}.signed.so" \
-    -key "${SIGNING_DIR}/public_key.pem" \
+    -key "${KEYMGR_PUBLIC_KEY}" \
     -sig "${signature_file}" \
     -unsigned "${hash_file}"
 done
