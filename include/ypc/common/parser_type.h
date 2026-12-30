@@ -22,11 +22,12 @@ constexpr static uint32_t no_model_parser = 0;
 constexpr static uint32_t has_model_parser = 1;
 
 union parser_type_t {
-  uint32_t value;
+  uint32_t value = 0;
   struct _data {
     uint32_t result_type : 4;
     uint32_t data_source_type : 4;
     uint32_t has_model : 1;
+    uint32_t reserved : 23;
   } d;
 };
 } // namespace utc

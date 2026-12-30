@@ -4,11 +4,12 @@
 namespace ypc {
 class invalid_blockfile : public std::exception {
 public:
-  virtual const char *what() { return "wrong magic number"; }
+  const char *what() const noexcept override { return "wrong magic number"; }
 };
 
 class blockfile_interface {
 public:
+  virtual ~blockfile_interface() = default;
   virtual void reset_read_item() = 0;
   virtual int next_item(char *buf, size_t in_size, size_t &out_size) = 0;
   virtual uint64_t item_number() = 0;

@@ -83,8 +83,17 @@ struct hash<::ypc::utc::bytes<ByteType, Format>> {
   using result_type = std::size_t;
 
   result_type operator()(argument_type const &s) const noexcept {
-    return std::hash<std::string>{}(
-        std::string((const char *)s.data(), s.size()));
+    // Allocation-free FNV-1a hash (safe for empty/null bytes inside noexcept).
+    uint64_t h = 14695981039346656037ULL;
+    const auto *ptr = s.data();
+    const size_t n = s.size();
+    if (ptr != nullptr) {
+      for (size_t i = 0; i < n; ++i) {
+        h ^= static_cast<uint8_t>(ptr[i]);
+        h *= 1099511628211ULL;
+      }
+    }
+    return static_cast<result_type>(h);
   }
 };
 } // namespace std

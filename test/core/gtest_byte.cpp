@@ -263,3 +263,23 @@ TEST(test_sort, test_sort) {
   EXPECT_TRUE(vs1[0] < vs1[1]);
 }
 
+TEST(test_byte, move_and_hash_safety) {
+  ypc::bytes src("hello world");
+  ypc::bytes dst(std::move(src));
+  EXPECT_EQ(src.size(), 0u);
+  EXPECT_TRUE(src.empty());
+  EXPECT_EQ(dst, ypc::bytes("hello world"));
+
+  // Self-move must preserve contents
+  ypc::bytes &alias = dst;
+  dst = std::move(alias);
+  EXPECT_EQ(dst, ypc::bytes("hello world"));
+
+  // Hash of empty and non-empty bytes must not crash and be consistent
+  std::hash<ypc::bytes> hasher;
+  ypc::bytes empty1;
+  ypc::bytes empty2;
+  EXPECT_EQ(hasher(empty1), hasher(empty2));
+  EXPECT_EQ(hasher(dst), hasher(ypc::bytes("hello world")));
+}
+

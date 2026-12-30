@@ -10,7 +10,7 @@ public:
     m_res = std::string("Data sample too large: ") + plugin + ", with " +
             extra + ".";
   }
-  inline virtual const char *what() final { return m_res.c_str(); }
+  const char *what() const noexcept override { return m_res.c_str(); }
 
 protected:
   std::string m_res;
@@ -23,7 +23,7 @@ public:
     m_res = std::string("Data format too large: ") + plugin + ", with " +
             extra + ".";
   }
-  inline virtual const char *what() final { return m_res.c_str(); }
+  const char *what() const noexcept override { return m_res.c_str(); }
 
 protected:
   std::string m_res;
@@ -35,7 +35,7 @@ public:
     m_res = std::string("File ") + path + " not found. (" + extra + ")";
   }
 
-  inline virtual const char *what() final { return m_res.c_str(); };
+  const char *what() const noexcept override { return m_res.c_str(); }
 
 protected:
   std::string m_res;
@@ -47,7 +47,7 @@ public:
     m_res = std::string("Cannot open file ") + path + ". (" + extra + ")";
   }
 
-  inline virtual const char *what() final { return m_res.c_str(); };
+  const char *what() const noexcept override { return m_res.c_str(); }
 
 protected:
   std::string m_res;

@@ -11,7 +11,9 @@
 #include "ypc/common/byte/bytes_common.h"
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 namespace ypc {
@@ -28,52 +30,62 @@ public:
   explicit bytes_base(size_t len)
       : m_value(std::unique_ptr<byte_t[]>(new byte_t[len])), m_size(len) {}
 
-  bytes_base(const bytes_base<ByteType> &v) : bytes_base(v.size()) {
+  bytes_base(const bytes_base<ByteType> &v) : m_value(nullptr), m_size(0) {
     if (v.size() > 0 && v.m_value != nullptr) {
+      m_value = std::unique_ptr<byte_t[]>(new byte_t[v.size()]);
       memcpy(m_value.get(), v.m_value.get(), v.size());
+      m_size = v.size();
     }
-    m_size = v.size();
   }
   bytes_base<ByteType> &operator=(const bytes_base<ByteType> &v) {
     if (this == &v) {
       return *this;
     }
-    if (v.m_value.size() == 0) {
+    if (v.m_size == 0 || v.m_value == nullptr) {
+      m_value.reset();
+      m_size = 0;
       return *this;
     }
 
-    if (m_size < v.size() || m_size > 2 * v.size()) {
+    if (m_value == nullptr || m_size < v.size() || m_size > 2 * v.size()) {
       m_value.reset(new byte_t[v.size()]);
     }
     memcpy(m_value.get(), v.m_value.get(), v.size());
     m_size = v.size();
     return *this;
   }
-  bytes_base<ByteType> &operator=(bytes_base<ByteType> &&v) {
+  bytes_base<ByteType> &operator=(bytes_base<ByteType> &&v) noexcept {
     if (this == &v) {
       return *this;
     }
     m_value = std::move(v.m_value);
-    m_size = v.size();
+    m_size = v.m_size;
+    v.m_size = 0;
     return *this;
   }
 
-  bytes_base(bytes_base<ByteType> &&v)
-      : m_value(std::move(v.m_value)), m_size(v.size()) {}
+  bytes_base(bytes_base<ByteType> &&v) noexcept
+      : m_value(std::move(v.m_value)), m_size(v.m_size) {
+    v.m_size = 0;
+  }
 
-  bytes_base(std::initializer_list<byte_t> l) {
+  bytes_base(std::initializer_list<byte_t> l) : m_value(nullptr), m_size(0) {
     if (l.size() > 0) {
       m_value = std::unique_ptr<byte_t[]>(new byte_t[l.size()]);
       std::copy(l.begin(), l.end(), m_value.get());
+      m_size = l.size();
     }
-    m_size = l.size();
   }
-  template <typename T> bytes_base(const T *v, size_t len) {
+  template <typename T>
+  bytes_base(const T *v, size_t len) : m_value(nullptr), m_size(0) {
     static_assert(sizeof(T) == 1, "invalid pointer type");
-    m_size = len;
     if (len > 0) {
+      if (v == nullptr) {
+        throw std::invalid_argument("null byte buffer");
+      }
       m_value = std::unique_ptr<byte_t[]>(new byte_t[len]);
       memcpy(m_value.get(), v, len);
+      m_size = len;
     }
   }
   virtual ~bytes_base() = default;
@@ -140,14 +152,15 @@ public:
   bytes() : internal::bytes_base<ByteType>() {}
   explicit bytes(size_t len) : internal::bytes_base<ByteType>(len) {}
   bytes(const bytes<ByteType, Format> &v) : internal::bytes_base<ByteType>(v) {}
-  bytes(bytes<ByteType, Format> &&v) : internal::bytes_base<ByteType>(v) {}
+  bytes(bytes<ByteType, Format> &&v) noexcept
+      : internal::bytes_base<ByteType>(std::move(v)) {}
   bytes(std::initializer_list<ByteType> l)
       : internal::bytes_base<ByteType>(l) {}
   template <typename T>
   bytes(const T *v, size_t len) : internal::bytes_base<ByteType>(v, len) {}
 
   explicit bytes(const char *str)
-      : internal::bytes_base<ByteType>(str, strlen(str)) {}
+      : internal::bytes_base<ByteType>(str, str == nullptr ? 0 : strlen(str)) {}
   explicit bytes(const std::string &str)
       : internal::bytes_base<ByteType>(str.data(), str.size()){};
   virtual ~bytes() = default;
@@ -247,15 +260,20 @@ public:
           std::unique_ptr<ByteType[]>(new ByteType[v.size()]);
       memcpy(internal::bytes_base<ByteType>::m_value.get(), v.m_value.get(),
              v.size());
+      internal::bytes_base<ByteType>::m_size = v.size();
     } else {
       internal::bytes_base<ByteType>::m_value.reset();
+      internal::bytes_base<ByteType>::m_size = 0;
     }
-    internal::bytes_base<ByteType>::m_size = v.size();
     return *this;
   }
-  bytes<ByteType, Format> &operator=(bytes<ByteType, Format> &&v) {
+  bytes<ByteType, Format> &operator=(bytes<ByteType, Format> &&v) noexcept {
+    if (&v == this) {
+      return *this;
+    }
     internal::bytes_base<ByteType>::m_value = std::move(v.m_value);
     internal::bytes_base<ByteType>::m_size = v.m_size;
+    v.m_size = 0;
     return *this;
   }
 
@@ -275,15 +293,17 @@ public:
   }
 
   bytes<ByteType, Format> operator+(const bytes<ByteType, Format> &v) const {
-    bytes<ByteType, Format> ret(internal::bytes_base<ByteType>::size() +
-                                v.size());
-    if (internal::bytes_base<ByteType>::size() != 0) {
-      memcpy(ret.data(), internal::bytes_base<ByteType>::data(),
-             internal::bytes_base<ByteType>::size());
+    const size_t lhs_size = internal::bytes_base<ByteType>::size();
+    const size_t rhs_size = v.size();
+    if (rhs_size > std::numeric_limits<size_t>::max() - lhs_size) {
+      throw std::length_error("bytes concatenation size overflow");
     }
-    if (v.size() != 0) {
-      memcpy(ret.data() + internal::bytes_base<ByteType>::size(), v.data(),
-             v.size());
+    bytes<ByteType, Format> ret(lhs_size + rhs_size);
+    if (lhs_size != 0 && internal::bytes_base<ByteType>::data() != nullptr) {
+      memcpy(ret.data(), internal::bytes_base<ByteType>::data(), lhs_size);
+    }
+    if (rhs_size != 0 && v.data() != nullptr) {
+      memcpy(ret.data() + lhs_size, v.data(), rhs_size);
     }
     return ret;
   }
@@ -292,14 +312,19 @@ public:
     if (s == nullptr) {
       return *this;
     }
-
-    bytes<ByteType, Format> ret(internal::bytes_base<ByteType>::size() +
-                                strlen(s));
-    if (internal::bytes_base<ByteType>::size() != 0) {
-      memcpy(ret.data(), internal::bytes_base<ByteType>::data(),
-             internal::bytes_base<ByteType>::size());
+    const size_t lhs_size = internal::bytes_base<ByteType>::size();
+    const size_t rhs_size = strlen(s);
+    if (rhs_size == 0) {
+      return *this;
     }
-    memcpy(ret.data() + internal::bytes_base<ByteType>::size(), s, strlen(s));
+    if (rhs_size > std::numeric_limits<size_t>::max() - lhs_size) {
+      throw std::length_error("bytes concatenation size overflow");
+    }
+    bytes<ByteType, Format> ret(lhs_size + rhs_size);
+    if (lhs_size != 0 && internal::bytes_base<ByteType>::data() != nullptr) {
+      memcpy(ret.data(), internal::bytes_base<ByteType>::data(), lhs_size);
+    }
+    memcpy(ret.data() + lhs_size, s, rhs_size);
     return ret;
   }
 
@@ -307,14 +332,16 @@ public:
     if (s.empty()) {
       return *this;
     }
-    bytes<ByteType, Format> ret(internal::bytes_base<ByteType>::size() +
-                                s.size());
-    if (internal::bytes_base<ByteType>::size() != 0) {
-      memcpy(ret.data(), internal::bytes_base<ByteType>::data(),
-             internal::bytes_base<ByteType>::size());
+    const size_t lhs_size = internal::bytes_base<ByteType>::size();
+    const size_t rhs_size = s.size();
+    if (rhs_size > std::numeric_limits<size_t>::max() - lhs_size) {
+      throw std::length_error("bytes concatenation size overflow");
     }
-    memcpy(ret.data() + internal::bytes_base<ByteType>::size(), s.data(),
-           s.size());
+    bytes<ByteType, Format> ret(lhs_size + rhs_size);
+    if (lhs_size != 0 && internal::bytes_base<ByteType>::data() != nullptr) {
+      memcpy(ret.data(), internal::bytes_base<ByteType>::data(), lhs_size);
+    }
+    memcpy(ret.data() + lhs_size, s.data(), rhs_size);
     return ret;
   }
   template <typename T> bytes<ByteType, Format> &operator+=(const T &t) {
