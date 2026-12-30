@@ -20,10 +20,14 @@ struct initial_point_picker_first_k {
   template <typename AllPointsType>
   static PointContainer points(const AllPointsType &all_points, int k) {
     PointContainer pc;
+    if (k <= 0 || all_points.empty()) {
+      return pc;
+    }
     auto it = all_points.begin();
-    for (int i = 0; i < k && i < all_points.size(); ++i) {
+    for (size_t i = 0; i < static_cast<size_t>(k) && i < all_points.size();
+         ++i) {
       pc.push_back((*it).template get<PointFlag>());
-      it++;
+      ++it;
     }
     return pc;
   }
@@ -36,11 +40,14 @@ struct initial_point_picker_even_k {
   template <typename AllPointsType>
   static PointContainer points(const AllPointsType &all_points, int k) {
     PointContainer pc;
-    int t = all_points.size() / k;
-    for (int i = 0; i < k; ++i) {
-      auto pos = t * i % all_points.size();
-      auto &it = all_points[pos];
-      pc.push_back(it.template get<PointFlag>());
+    if (k <= 0 || all_points.empty()) {
+      return pc;
+    }
+    const size_t n = all_points.size();
+    const size_t count = std::min(static_cast<size_t>(k), n);
+    for (size_t i = 0; i < count; ++i) {
+      const size_t pos = (i * n) / count;
+      pc.push_back(all_points[pos].template get<PointFlag>());
     }
     return pc;
   }
@@ -91,14 +98,18 @@ public:
 
   std::vector<InputObjType> m_all_points;
   virtual bool process() {
+    if (m_k <= 0) {
+      throw std::invalid_argument("kmeans k must be positive");
+    }
     if (base::has_input_value()) {
       m_all_points.push_back(base::input_value().make_copy());
       base::consume_input_value();
-      if (m_all_points.size() < m_max_points) {
+      if (m_max_points <= 0 ||
+          m_all_points.size() < static_cast<size_t>(m_max_points)) {
         return false;
       }
     } else {
-      if (m_all_points.size() == 0) {
+      if (m_all_points.empty()) {
         return false;
       }
     }
@@ -108,10 +119,12 @@ public:
                   DistanceType, point_traits<std::vector<InputObjType>>,
                   std::vector<point_type>>;
 
-    auto initial_points = InitialPointPicker::points(m_all_points, m_k);
+    const int effective_k = static_cast<int>(
+        std::min(static_cast<size_t>(m_k), m_all_points.size()));
+    auto initial_points = InitialPointPicker::points(m_all_points, effective_k);
 
     loyd_impl_type lit(m_all_points.begin(), m_all_points.end(), initial_points,
-                       m_k, m_delta);
+                       effective_k, m_delta);
     lit.run();
 
     typedef typename ::ff::util::append_type<InputObjType, ClassifiedID>::type

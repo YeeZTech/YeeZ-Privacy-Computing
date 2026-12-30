@@ -46,3 +46,14 @@ TEST(input_output, basic) {
   auto s = mo.values().size();
   EXPECT_EQ(s, 1000);
 }
+
+TEST(input_output, cycle_detection) {
+  hpda::extractor::raw_data<hash, value> a;
+  hpda::extractor::raw_data<hash, value> b;
+  hpda::engine engine;
+  a.set_engine(&engine);
+  b.set_engine(&engine);
+  a.add_predecessor(&b);
+  b.add_predecessor(&a);
+  EXPECT_THROW(engine.run(), std::runtime_error);
+}

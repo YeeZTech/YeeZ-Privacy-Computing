@@ -1,6 +1,8 @@
 #include <boost/algorithm/string.hpp>
 #include <gtest/gtest.h>
 #include <hpda/extractor/paged_https_extractor.h>
+#include <hpda/extractor/raw_data.h>
+#include <hpda/output/memory_output.h>
 #include <hpda/processor/transform/json_to_data_batch.h>
 #include <iostream>
 
@@ -66,4 +68,30 @@ TEST(json_to_data_batch, basic) {
     std::cout << trans.output_value() << std::endl;
   }
   std::cout << "end data" << std::endl;
+}
+
+TEST(json_to_data_batch, offline_multi_page_and_empty_array) {
+  hpda::extractor::internal::raw_data_impl<std::string> rd;
+  hpda::engine engine;
+  rd.set_engine(&engine);
+  rd.add_data(R"({"data": ["5.1,3.5,1.4,0.2,Iris-setosa", "4.9,3.0,1.4,0.2,Iris-setosa"]})");
+  rd.add_data(R"({"data": []})");
+  rd.add_data(R"({"data": ["6.0,2.2,4.0,1.0,Iris-versicolor"]})");
+
+  hpda::processor::json_to_data_batch<sepal_len, sepal_wid, petal_len,
+                                      petal_wid, species>
+      trans(
+          &rd,
+          [](const boost::property_tree::ptree &ptree)
+              -> const boost::property_tree::ptree & {
+            return ptree.get_child("data");
+          },
+          convert_to_iris);
+  hpda::output::memory_output<sepal_len, sepal_wid, petal_len, petal_wid,
+                              species>
+      mo(&trans);
+  engine.run();
+  ASSERT_EQ(mo.values().size(), 3u);
+  EXPECT_EQ(mo.values()[0].get<species>(), "Iris-setosa");
+  EXPECT_EQ(mo.values()[2].get<species>(), "Iris-versicolor");
 }

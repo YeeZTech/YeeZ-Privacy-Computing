@@ -54,8 +54,8 @@ public:
     }
     constexpr int kMaxRounds = 1000;
     m_round = 0;
-    while (!is_all_means_close_enough() && m_round < kMaxRounds) {
-
+    while ((m_round == 0 || !is_all_means_close_enough()) &&
+           m_round < kMaxRounds) {
       m_round++;
       for (int i = 0; i < m_k; ++i) {
         m_clusters[i].clear();
@@ -70,7 +70,7 @@ public:
         if (m_clusters[i].empty()) {
           continue;
         }
-        PointType p;
+        PointType p{};
         for (size_t j = 0; j < m_clusters[i].size(); ++j) {
           p = p + PointTraitsType::point(m_clusters[i][j]);
         }
@@ -92,7 +92,8 @@ protected:
     for (int i = 0; i < m_k; i++) {
       DistanceType d = euclidean<PointType, DistanceType>::distance_square(
           m_means[i], m_last_means[i]);
-      if (d >= m_delta) {
+      // Use !(d < m_delta) so NaN distances do not falsely report convergence.
+      if (!(d < m_delta)) {
         return false;
       }
     }
@@ -103,17 +104,25 @@ protected:
     if (m_means.empty()) {
       return;
     }
-    DistanceType min = std::numeric_limits<DistanceType>::max();
+    DistanceType min_dist = std::numeric_limits<DistanceType>::max();
     size_t index = 0;
+    bool found = false;
     for (size_t i = 0; i < m_means.size(); ++i) {
       auto d = euclidean<PointType, DistanceType>::distance_square(
           PointTraitsType::point(p), m_means[i]);
-      if (d < min) {
+      // Skip NaN distances (d != d) so NaN points cannot poison cluster 0.
+      if (d != d) {
+        continue;
+      }
+      if (!found || d < min_dist) {
         index = i;
-        min = d;
+        min_dist = d;
+        found = true;
       }
     }
-    m_clusters[index].push_back(p);
+    if (found) {
+      m_clusters[index].push_back(p);
+    }
   }
 
 protected:

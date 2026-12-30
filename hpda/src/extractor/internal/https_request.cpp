@@ -58,24 +58,7 @@ private:
     }
   }
 
-  bool verify_certificate(bool preverified,
-                          boost::asio::ssl::verify_context &ctx) {
-    // The verify callback can be used to check whether the certificate that is
-    // being presented is valid for the peer. For example, RFC 2818 describes
-    // the steps involved in doing this for HTTPS. Consult the OpenSSL
-    // documentation for more details. Note that the callback is called once
-    // for each certificate in the certificate chain, starting from the root
-    // certificate authority.
 
-    // In this example we will simply print the certificate's subject name.
-    char subject_name[256];
-    X509 *cert = X509_STORE_CTX_get_current_cert(ctx.native_handle());
-    X509_NAME_oneline(X509_get_subject_name(cert), subject_name, 256);
-    // std::cout << "Verifying " << subject_name << "\n";
-
-    return true;
-    // return preverified;
-  }
 
   void handle_connect(const boost::system::error_code &err) {
     if (!err) {
@@ -164,9 +147,16 @@ private:
         LOG(INFO) << header;
       }
 
-      // Write whatever content we already have to output.
+      // Preserve any response body bytes already buffered with headers.
       if (response_.size() > 0) {
-        LOG(INFO) << &response_;
+        constexpr size_t kMaxRespBytes = 32u * 1024u * 1024u;
+        if (m_result.size() + response_.size() > kMaxRespBytes) {
+          LOG(ERROR) << "HTTPS response exceeds maximum size limit";
+          m_result.clear();
+          return;
+        }
+        m_result += std::string((std::istreambuf_iterator<char>(&response_)),
+                                std::istreambuf_iterator<char>());
       }
 
       // Start reading remaining data until EOF.
@@ -181,8 +171,12 @@ private:
 
   void handle_read_content(const boost::system::error_code &error) {
     if (!error) {
-      // Write all of the data that has been read so far.
-      // std::cout << &response_;
+      constexpr size_t kMaxRespBytes = 32u * 1024u * 1024u;
+      if (m_result.size() + response_.size() > kMaxRespBytes) {
+        LOG(ERROR) << "HTTPS response exceeds maximum size limit";
+        m_result.clear();
+        return;
+      }
       m_result += std::string((std::istreambuf_iterator<char>(&response_)),
                               std::istreambuf_iterator<char>());
 
@@ -194,9 +188,9 @@ private:
     } else if (error != boost::asio::error::eof) {
       std::string err = error.message();
       if (error.category() == boost::asio::error::get_ssl_category()) {
-        err = std::string(" (") +
-              boost::lexical_cast<std::string>(ERR_reason_error_string(error.value())) ;
-        // ERR_PACK /* crypto/err/err.h */
+        const char *reason = ERR_reason_error_string(error.value());
+        err = std::string(" (") + (reason != nullptr ? reason : "unknown") +
+              ") ";
         char buf[128];
         ::ERR_error_string_n(error.value(), buf, sizeof(buf));
         err += buf;
@@ -227,6 +221,7 @@ https_request::https_request(const std::string &domain, const std::string &path)
 
 const std::string &https_request::result() const {
   if (m_result.empty()) {
+    m_io_service.reset();
     https_request_client client(m_io_service, m_ctx, m_domain, m_path);
     m_io_service.run();
     m_result = client.result();

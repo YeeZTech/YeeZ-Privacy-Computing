@@ -119,7 +119,9 @@ void engine::run() {
     // 3. prepare BFS
     if (to_process.empty()) {
       for (auto output : outputs) {
-        if (output->m_status != status_end && output->m_status != status_to_p) {
+        if (output->m_status != status_end &&
+            output->m_status != status_to_p &&
+            output->m_status != status_p) {
           to_process.push(output);
           output->m_status = status_to_p;
         }
@@ -128,11 +130,13 @@ void engine::run() {
   }
 }
 
-// We assume there is no circle, it's a DAG
 void engine::build_graph() {
   m_predecessors.clear();
   m_successors.clear();
   for (auto f : m_functors) {
+    if (f == nullptr) {
+      continue;
+    }
     if (m_predecessors.find(f) == m_predecessors.end()) {
       m_predecessors.insert(std::make_pair(f, std::unordered_set<functor *>()));
     }
@@ -140,8 +144,15 @@ void engine::build_graph() {
       m_successors.insert(std::make_pair(f, std::unordered_set<functor *>()));
     }
     for (auto input : f->predecessors()) {
+      if (input == nullptr) {
+        continue;
+      }
       if (m_successors.find(input) == m_successors.end()) {
         m_successors.insert(
+            std::make_pair(input, std::unordered_set<functor *>()));
+      }
+      if (m_predecessors.find(input) == m_predecessors.end()) {
+        m_predecessors.insert(
             std::make_pair(input, std::unordered_set<functor *>()));
       }
       m_successors[input].insert(f);
@@ -149,10 +160,50 @@ void engine::build_graph() {
     }
     f->m_status = status_null;
   }
+
+  // Detect cycles via 3-color iterative DFS (0=unvisited, 1=visiting, 2=done).
+  std::unordered_map<functor *, uint8_t> color;
+  for (const auto &kv : m_successors) {
+    functor *start = kv.first;
+    if (color[start] != 0) {
+      continue;
+    }
+    std::vector<std::pair<functor *, bool>> stack;
+    stack.push_back(std::make_pair(start, false));
+    while (!stack.empty()) {
+      auto item = stack.back();
+      stack.pop_back();
+      functor *node = item.first;
+      if (item.second) {
+        color[node] = 2;
+        continue;
+      }
+      if (color[node] == 2) {
+        continue;
+      }
+      if (color[node] == 1) {
+        throw std::runtime_error("cycle detected in hpda engine graph");
+      }
+      color[node] = 1;
+      stack.push_back(std::make_pair(node, true));
+      auto succ_it = m_successors.find(node);
+      if (succ_it != m_successors.end()) {
+        for (functor *next : succ_it->second) {
+          if (color[next] == 1) {
+            throw std::runtime_error("cycle detected in hpda engine graph");
+          }
+          if (color[next] == 0) {
+            stack.push_back(std::make_pair(next, false));
+          }
+        }
+      }
+    }
+  }
 }
+
 std::vector<functor *> engine::find_outputs() const {
   std::vector<functor *> ret;
-  for (auto it : m_successors) {
+  for (const auto &it : m_successors) {
     if (it.second.empty()) {
       ret.push_back(it.first);
     }
@@ -162,15 +213,20 @@ std::vector<functor *> engine::find_outputs() const {
 
 bool engine::contain_same_successor(functor *f1, functor *f2,
                                     functor *succ) const {
-  auto s1 = m_successors.find(f1)->second;
-  auto s2 = m_successors.find(f2)->second;
-  if (s1.find(succ) != s1.end() && s2.find(succ) != s2.end()) {
-    return true;
+  auto it1 = m_successors.find(f1);
+  auto it2 = m_successors.find(f2);
+  if (it1 == m_successors.end() || it2 == m_successors.end()) {
+    return false;
   }
-  return false;
+  return it1->second.find(succ) != it1->second.end() &&
+         it2->second.find(succ) != it2->second.end();
 }
 
 bool engine::is_output(functor *f) const {
-  return m_successors.find(f)->second.empty();
+  auto it = m_successors.find(f);
+  if (it == m_successors.end()) {
+    return false;
+  }
+  return it->second.empty();
 }
 } // namespace hpda

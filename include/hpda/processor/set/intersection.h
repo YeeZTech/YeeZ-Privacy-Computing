@@ -54,6 +54,7 @@ public:
   }
 
   void fill_output() {
+    m_data = OutputObjType();
     for (size_t i = 0; i < m_upper_streams.size(); i++) {
       m_filler[i](m_upper_streams[i], m_data);
     }

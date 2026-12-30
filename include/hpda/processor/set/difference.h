@@ -52,6 +52,7 @@ public:
       return false;
     }
 
+    m_data = OutputObjType();
     m_filler[0](m_upper_streams[0], m_data);
     m_upper_streams[0]->reset_done_value();
     return true;

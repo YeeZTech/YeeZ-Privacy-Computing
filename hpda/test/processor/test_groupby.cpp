@@ -36,7 +36,9 @@ TEST(groupby, sum) {
   engine.run();
   auto s = mo.values().size();
   EXPECT_EQ(s, 2);
+  EXPECT_EQ(mo.values()[0].get<hash>(), "100");
   EXPECT_EQ(mo.values()[0].get<sum_v>(), sum);
+  EXPECT_EQ(mo.values()[1].get<hash>(), "10");
   EXPECT_EQ(mo.values()[1].get<sum_v>(), sum2);
 }
 
@@ -174,4 +176,46 @@ TEST(groupby, count) {
   EXPECT_EQ(s, 2);
   EXPECT_EQ(mo.values()[0].get<sum_v>(), 10);
   EXPECT_EQ(mo.values()[1].get<sum_v>(), 10);
+}
+
+define_nt(signed_val, int64_t);
+define_nt(signed_agg, int64_t);
+
+TEST(groupby, min_positive_and_max_negative) {
+  typedef hpda::ntobject<hash, signed_val> sitem_t;
+  hpda::extractor::raw_data<hash, signed_val> rd1;
+  hpda::engine eng1;
+  rd1.set_engine(&eng1);
+  for (int64_t v : {5, 10, 7}) {
+    sitem_t d;
+    d.set<hash, signed_val>("pos", v);
+    rd1.add_data(d);
+  }
+  hpda::processor::group::min<signed_val, signed_agg> min_agg;
+  hpda::processor::groupby<decltype(rd1)::output_type, hash, decltype(min_agg),
+                           hash, signed_agg>
+      gmin(&rd1, min_agg);
+  hpda::output::memory_output<hash, signed_agg> mo1(&gmin);
+  eng1.run();
+  ASSERT_EQ(mo1.values().size(), 1u);
+  EXPECT_EQ(mo1.values()[0].get<hash>(), "pos");
+  EXPECT_EQ(mo1.values()[0].get<signed_agg>(), 5);
+
+  hpda::extractor::raw_data<hash, signed_val> rd2;
+  hpda::engine eng2;
+  rd2.set_engine(&eng2);
+  for (int64_t v : {-10, -3, -7}) {
+    sitem_t d;
+    d.set<hash, signed_val>("neg", v);
+    rd2.add_data(d);
+  }
+  hpda::processor::group::max<signed_val, signed_agg> max_agg;
+  hpda::processor::groupby<decltype(rd2)::output_type, hash, decltype(max_agg),
+                           hash, signed_agg>
+      gmax(&rd2, max_agg);
+  hpda::output::memory_output<hash, signed_agg> mo2(&gmax);
+  eng2.run();
+  ASSERT_EQ(mo2.values().size(), 1u);
+  EXPECT_EQ(mo2.values()[0].get<hash>(), "neg");
+  EXPECT_EQ(mo2.values()[0].get<signed_agg>(), -3);
 }
