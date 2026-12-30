@@ -5,7 +5,35 @@
 
 namespace ypc {
 cxxfile::cxxfile() : m_stream_id(0) {}
+cxxfile::~cxxfile() {
+  if (is_open()) {
+    try {
+      stbox::ocall_cast<void>(fclose_ocall)(m_stream_id);
+    } catch (...) {
+    }
+    m_stream_id = 0;
+  }
+}
+cxxfile::cxxfile(cxxfile &&other) noexcept : m_stream_id(other.m_stream_id) {
+  other.m_stream_id = 0;
+}
+cxxfile &cxxfile::operator=(cxxfile &&other) noexcept {
+  if (this != &other) {
+    if (is_open()) {
+      try {
+        stbox::ocall_cast<void>(fclose_ocall)(m_stream_id);
+      } catch (...) {
+      }
+    }
+    m_stream_id = other.m_stream_id;
+    other.m_stream_id = 0;
+  }
+  return *this;
+}
 void cxxfile::open(const char *filename, ypc::ios_base::openmode mode) {
+  if (is_open()) {
+    close();
+  }
   uint32_t status = stbox::ocall_cast<uint32_t>(fopen_ocall)(
       filename, strlen(filename), mode);
   if (0 == status) {

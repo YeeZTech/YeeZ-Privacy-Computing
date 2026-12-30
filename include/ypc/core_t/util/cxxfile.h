@@ -7,6 +7,11 @@ namespace ypc {
 class cxxfile {
 public:
   cxxfile();
+  ~cxxfile();
+  cxxfile(const cxxfile &) = delete;
+  cxxfile &operator=(const cxxfile &) = delete;
+  cxxfile(cxxfile &&other) noexcept;
+  cxxfile &operator=(cxxfile &&other) noexcept;
 
   void open(const char *filename, ypc::ios_base::openmode mode);
 

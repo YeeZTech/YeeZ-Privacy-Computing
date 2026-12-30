@@ -61,3 +61,22 @@ TEST(test_filesystem, is_file_exists) {
   ypc::command_executor::execute_command("mkdir xx");
   EXPECT_FALSE(ypc::is_file_exists(h.generic_string()));
 }
+
+TEST(test_filesystem, copy_directory_no_trailing_slash) {
+  namespace bfs = boost::filesystem;
+  const bfs::path base = bfs::temp_directory_path() / "ypc_copy_dir_test";
+  const bfs::path src = base / "src";
+  const bfs::path dst = base / "dst";
+  bfs::remove_all(base);
+  bfs::create_directories(src / "sub");
+  {
+    std::ofstream f1((src / "a.txt").string());
+    f1 << "hello";
+    std::ofstream f2((src / "sub" / "b.txt").string());
+    f2 << "world";
+  }
+  ypc::copy_directory(src.string(), dst.string());
+  EXPECT_TRUE(bfs::is_regular_file(dst / "a.txt"));
+  EXPECT_TRUE(bfs::is_regular_file(dst / "sub" / "b.txt"));
+  bfs::remove_all(base);
+}

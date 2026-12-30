@@ -26,14 +26,27 @@ public:
 
     std::fstream fs;
     fs.open(m_path, std::ios::in | std::ios::binary);
+    if (!fs.is_open()) {
+      throw file_open_failure(m_path, "ntobject_file::read_from()");
+    }
 
     fs.seekg(0, fs.end);
-    size_t size = fs.tellg();
+    const std::streampos end_pos = fs.tellg();
+    if (end_pos < 0) {
+      throw std::runtime_error("ntobject_file::read_from() failed to determine file size");
+    }
+    const size_t size = static_cast<size_t>(end_pos);
     fs.seekg(0, fs.beg);
 
     bytes buf(size);
-    fs.read((char *)buf.data(), size);
-    ff::net::marshaler m((const char *)buf.data(), size,
+    if (size > 0) {
+      fs.read(reinterpret_cast<char *>(buf.data()),
+              static_cast<std::streamsize>(size));
+      if (!fs || static_cast<size_t>(fs.gcount()) != size) {
+        throw std::runtime_error("ntobject_file::read_from() short read");
+      }
+    }
+    ff::net::marshaler m(reinterpret_cast<const char *>(buf.data()), size,
                          ff::net::marshaler::deserializer);
     m_sfm_data.arch(m);
 
@@ -55,7 +68,13 @@ public:
                           ff::net::marshaler::serializer);
     m_sfm_data.arch(sm);
 
-    fs.write((const char *)buf.data(), len);
+    if (len > 0) {
+      fs.write(reinterpret_cast<const char *>(buf.data()),
+               static_cast<std::streamsize>(len));
+      if (!fs) {
+        throw std::runtime_error("ntobject_file::write_to() write failed");
+      }
+    }
     fs.close();
   }
 

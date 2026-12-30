@@ -75,11 +75,11 @@ TEST(test_base58, decode_failed) {
   std::vector<unsigned char> vch;
   EXPECT_FALSE(decode_base58("invalid", vch));
   EXPECT_FALSE(decode_base58(std::string("invalid"), vch));
-  // EXPECT_FALSE(decode_base58(std::string("\0invalid", 8), vch));
+  EXPECT_FALSE(decode_base58(std::string("\0invalid", 8), vch));
   EXPECT_TRUE(decode_base58(std::string("good", 4), vch));
   EXPECT_FALSE(decode_base58(std::string("bad0IOl", 7), vch));
   EXPECT_FALSE(decode_base58(std::string("goodbad0IOl", 11), vch));
-  // EXPECT_FALSE(decode_base58(std::string("good\0bad0IOl", 12), vch));
+  EXPECT_FALSE(decode_base58(std::string("good\0bad0IOl", 12), vch));
   EXPECT_FALSE(decode_base58(" \t\n\v\f\r skip \r\f\v\n\t a", vch));
   EXPECT_TRUE(decode_base58(" \t\n\v\f\r skip \r\f\v\n\t ", vch));
 }

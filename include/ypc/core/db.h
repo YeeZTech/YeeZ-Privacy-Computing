@@ -10,6 +10,7 @@ class db_base {
 public:
   db_base(const std::string &url, const std::string &usrname,
           const std::string &passwd, const std::string &dbname);
+  virtual ~db_base() = default;
   virtual void create_tables() = 0;
   virtual void clear_tables() = 0;
 

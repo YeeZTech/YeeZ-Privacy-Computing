@@ -108,7 +108,7 @@ boost::program_options::variables_map parse_command_line(int argc,
     exit(-1);
   }
   if (vm.count("version") != 0U) {
-    std::cout << std::to_string(YPC_KEYMGR_RUNTIME_VERSION) << std::endl;
+    std::cout << ypc::to_string(YPC_KEYMGR_RUNTIME_VERSION) << std::endl;
     exit(0);
   }
   return vm;

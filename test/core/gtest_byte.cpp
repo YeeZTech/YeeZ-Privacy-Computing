@@ -1,5 +1,9 @@
 
+#include "ypc/common/endian.h"
+#include "ypc/common/version.h"
 #include "ypc/core/byte.h"
+#include "ypc/core/status.h"
+#include "ypc/stbox/stx_status.h"
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <iostream>
@@ -283,3 +287,49 @@ TEST(test_byte, move_and_hash_safety) {
   EXPECT_EQ(hasher(dst), hasher(ypc::bytes("hello world")));
 }
 
+
+TEST(test_core_phase1, status_version_endian_hex) {
+  // status_string for success, ypc_status, and stx_status
+  EXPECT_STREQ(ypc::status_string(0), "success");
+  EXPECT_STREQ(ypc::status_string(ypc::parser_missing_input),
+               "parser_missing_input");
+  EXPECT_STREQ(ypc::status_string(stbox::stx_status::invalid_parameter),
+               "invalid_parameter");
+
+  // version strict weak ordering and round-trip
+  ypc::version v110(1, 1, 0);
+  ypc::version v200(2, 0, 0);
+  EXPECT_TRUE(v110 < v200);
+  EXPECT_FALSE(v200 < v110);
+  EXPECT_TRUE(v200 > v110);
+  EXPECT_NE(v110, v200);
+  EXPECT_EQ(ypc::version(v200.data()), v200);
+  EXPECT_EQ(ypc::to_string(ypc::version(0, 6, 1)), "0.6.1");
+  std::istringstream vis("1.2.3");
+  ypc::version parsed;
+  vis >> parsed;
+  EXPECT_EQ(parsed, ypc::version(1, 2, 3));
+  std::istringstream bad_vis("bad");
+  EXPECT_THROW(bad_vis >> parsed, std::runtime_error);
+
+  // change_pubkey_endian edge cases: size 0, 1, 5 (no infinite loop / OOB)
+  ypc::bytes b0;
+  ypc::utc::change_pubkey_endian(b0);
+  ypc::bytes b1({0x42});
+  ypc::utc::change_pubkey_endian(b1);
+  EXPECT_EQ(b1[0], 0x42);
+  ypc::bytes b5({1, 2, 3, 4, 5});
+  ypc::utc::change_pubkey_endian(b5);
+  EXPECT_EQ(b5[0], 2);
+  EXPECT_EQ(b5[1], 1);
+  EXPECT_EQ(b5[2], 4);
+  EXPECT_EQ(b5[3], 3);
+  EXPECT_EQ(b5[4], 5);
+
+  // odd-length hex must be rejected
+  uint8_t out[4] = {};
+  EXPECT_FALSE(ypc::utc::internal::convert_hex_to_bytes("abc", 3, out, 4));
+  EXPECT_TRUE(ypc::utc::internal::convert_hex_to_bytes("abcd", 4, out, 4));
+  EXPECT_EQ(out[0], 0xab);
+  EXPECT_EQ(out[1], 0xcd);
+}

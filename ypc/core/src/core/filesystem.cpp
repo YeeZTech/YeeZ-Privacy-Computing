@@ -3,7 +3,10 @@
 #include <boost/filesystem.hpp>
 
 namespace ypc {
-std::string home_directory() { return std::string(getenv("HOME")); }
+std::string home_directory() {
+  const char *home = std::getenv("HOME");
+  return home != nullptr ? std::string(home) : std::string();
+}
 std::string current_directory() {
   auto t = boost::filesystem::current_path();
   return t.generic_string();
@@ -55,9 +58,12 @@ void copyDirectoryRecursively(const boost::filesystem::path &sourceDir,
 
   for (const auto &dirEnt : fs::recursive_directory_iterator{sourceDir}) {
     const auto &path = dirEnt.path();
-    auto relativePathStr = path.string();
-    boost::replace_first(relativePathStr, sourceDir.string(), "");
-    fs::copy(path, destinationDir / relativePathStr);
+    const auto relPath = fs::relative(path, sourceDir);
+    if (relPath.empty() || relPath.is_absolute()) {
+      throw std::runtime_error("Invalid relative path while copying " +
+                               path.string());
+    }
+    fs::copy(path, destinationDir / relPath);
   }
 }
 void copy_directory(const std::string &from, const std::string &to) {

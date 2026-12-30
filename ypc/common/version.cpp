@@ -2,7 +2,7 @@
 #ifndef YPC_SGX
 #include <sstream>
 #endif
-#include <exception>
+#include <stdexcept>
 
 #ifndef YPC_SGX
 std::ostream &operator<<(std::ostream &stream, const ypc::version &v) {
@@ -12,30 +12,30 @@ std::ostream &operator<<(std::ostream &stream, const ypc::version &v) {
 }
 
 std::istream &operator>>(std::istream &stream, ypc::version &v) {
-  uint32_t major;
-  uint16_t minor;
-  uint16_t patch;
-  char c;
-  stream >> major >> c;
-  if (c != '.') {
+  uint32_t major = 0;
+  uint16_t minor = 0;
+  uint16_t patch = 0;
+  char c = '\0';
+  if (!(stream >> major >> c) || c != '.') {
     throw std::runtime_error("invalid sep in version, expect '.'");
   }
-  stream >> minor >> c;
-  if (c != '.') {
+  c = '\0';
+  if (!(stream >> minor >> c) || c != '.') {
     throw std::runtime_error("invalid sep in version, expect '.'");
   }
-  stream >> patch;
+  if (!(stream >> patch)) {
+    throw std::runtime_error("invalid patch number in version");
+  }
   v = ypc::version(major, minor, patch);
   return stream;
 }
 
 #endif
 
-namespace std {
-std::string to_string(const ypc::version &v) {
+namespace ypc {
+std::string to_string(const version &v) {
   return std::to_string(v.major_version()) + "." +
          std::to_string(v.minor_version()) + "." +
          std::to_string(v.patch_version());
 }
-} // namespace std
-
+} // namespace ypc

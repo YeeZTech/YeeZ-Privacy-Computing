@@ -58,8 +58,11 @@ template <typename T> struct from_ptree {
   static T f(const boost::property_tree::ptree &ptree) {
     std::stringstream ss;
     ss << ptree.data();
-    T t;
-    ss >> t;
+    T t{};
+    if (!(ss >> t)) {
+      LOG(WARNING) << "failed to parse ptree value: " << ptree.data();
+      return T{};
+    }
     return t;
   }
 };
@@ -70,7 +73,7 @@ struct ptree_put_helper<CType, std::vector<T>> {
   static void write(boost::property_tree::ptree &pt, const NtObjTy &data) {
     boost::property_tree::ptree ptree;
     const std::vector<T> &vec = data.template get<CType>();
-    for (auto item : vec) {
+    for (const auto &item : vec) {
       boost::property_tree::ptree child = to_ptree<T>::f(item);
       ptree.push_back(std::make_pair("", child));
     }

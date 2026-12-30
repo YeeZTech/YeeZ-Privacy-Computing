@@ -28,3 +28,8 @@ TEST(test_base64, decode_failed) {
   output = base64_decode(std::string("nQB/pZw=invalid", 15));
   // EXPECT_FALSE(ret);
 }
+
+TEST(test_base64, invalid_len_mod4_eq_1) {
+  EXPECT_THROW(base64_decode(std::string("a")), std::runtime_error);
+  EXPECT_THROW(base64_decode(std::string("aaaaa")), std::runtime_error);
+}

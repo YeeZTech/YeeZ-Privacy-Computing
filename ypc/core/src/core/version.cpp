@@ -2,5 +2,5 @@
 #include "ypc/version.h"
 
 namespace ypc {
-std::string get_ypc_version() { return std::to_string(YPC_RUNTIME_VERSION); }
+std::string get_ypc_version() { return ypc::to_string(YPC_RUNTIME_VERSION); }
 }

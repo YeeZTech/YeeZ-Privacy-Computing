@@ -113,7 +113,12 @@ template <typename String> static std::string encode(String s, bool url) {
 
 std::string base64_encode(unsigned char const *bytes_to_encode, size_t in_len,
                           bool url) {
-
+  if (in_len == 0) {
+    return std::string();
+  }
+  if (bytes_to_encode == nullptr) {
+    throw std::invalid_argument("base64_encode received null input");
+  }
   size_t len_encoded = (in_len + 2) / 3 * 4;
 
   unsigned char trailing_char = url ? '.' : '=';
@@ -132,7 +137,7 @@ std::string base64_encode(unsigned char const *bytes_to_encode, size_t in_len,
   std::string ret;
   ret.reserve(len_encoded);
 
-  unsigned int pos = 0;
+  size_t pos = 0;
 
   while (pos < in_len) {
     ret.push_back(base64_chars_[(bytes_to_encode[pos + 0] & 0xfc) >> 2]);
@@ -208,6 +213,9 @@ static std::string decode(String encoded_string, bool remove_linebreaks) {
     // The last chunk produces at least one and up to three bytes.
     //
 
+    if (pos + 1 >= length_of_string) {
+      throw std::runtime_error("Input is not valid base64-encoded data.");
+    }
     size_t pos_of_char_1 = pos_of_char(encoded_string[pos + 1]);
 
     //

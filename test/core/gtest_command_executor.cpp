@@ -19,8 +19,9 @@ TEST(test_command_executor, with_output) {
 
 TEST(test_command_executor, invalid_cmd) {
   std::string output;
-  std::string cmd = "xxyyzz";
+  std::string cmd = "xxyyzz_nonexistent_cmd_ypc";
   auto ret = ypc::command_executor::execute_command(cmd, output);
-  ypc::command_executor::execute_command(cmd);
+  EXPECT_NE(ret, 0);
+  EXPECT_NE(ypc::command_executor::execute_command(cmd), 0);
 }
 
