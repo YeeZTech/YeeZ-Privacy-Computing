@@ -90,6 +90,12 @@ stx_status dh_session::send_request_recv_response(const char *inp_buff,
   }
   memset(req_message, 0, req_alloc_size);
 
+  resp_message = static_cast<secure_message_t *>(malloc(resp_alloc_size));
+  if (resp_message == nullptr) {
+    return stx_status::malloc_error;
+  }
+  memset(resp_message, 0, resp_alloc_size);
+
   const auto data2encrypt_length = static_cast<uint32_t>(inp_buff_len);
   const uint64_t req_seq = m_state.active.send_seq;
   m_state.active.send_seq++;
@@ -117,16 +123,17 @@ stx_status dh_session::send_request_recv_response(const char *inp_buff,
     return static_cast<stx_status>(status);
   }
 
-  resp_message = static_cast<secure_message_t *>(malloc(resp_alloc_size));
-  if (resp_message == nullptr) {
-    return stx_status::malloc_error;
+  uint32_t retstatus = 0;
+  try {
+    retstatus = m_send_request_ocall(
+        m_session_id, req_message, req_alloc_size, max_out_buff_size,
+        resp_message, resp_alloc_size);
+  } catch (...) {
+    close_and_wipe_locked();
+    throw;
   }
-  memset(resp_message, 0, resp_alloc_size);
-
-  const uint32_t retstatus = m_send_request_ocall(
-      m_session_id, req_message, req_alloc_size, max_out_buff_size,
-      resp_message, resp_alloc_size);
   if (static_cast<stx_status>(retstatus) != stx_status::success) {
+    close_and_wipe_locked();
     return static_cast<stx_status>(retstatus);
   }
 
@@ -149,7 +156,7 @@ stx_status dh_session::send_request_recv_response(const char *inp_buff,
   }
   uint64_t resp_seq = 0;
   memcpy(&resp_seq, resp_iv + 4, sizeof(resp_seq));
-  if (resp_seq != m_state.active.recv_seq) {
+  if (resp_seq != req_seq || resp_seq != m_state.active.recv_seq) {
     close_and_wipe_locked();
     return stx_status::invalid_parameter_error;
   }
@@ -258,7 +265,13 @@ stx_status dh_session::generate_response(secure_message_t *req_message,
   // Request verified and consumed; advance recv_seq before invoking handler.
   m_state.active.recv_seq++;
 
-  bytes resp_str = handler(decrypted_data, decrypted_data_length, this);
+  bytes resp_str;
+  try {
+    resp_str = handler(decrypted_data, decrypted_data_length, this);
+  } catch (...) {
+    close_and_wipe_locked();
+    throw;
+  }
   scope_guard _wipe_resp([&resp_str]() {
     if (!resp_str.empty() && resp_str.data() != nullptr) {
       memset_s(resp_str.data(), resp_str.size(), 0, resp_str.size());
@@ -268,17 +281,20 @@ stx_status dh_session::generate_response(secure_message_t *req_message,
   const size_t resp_data_length = resp_str.size();
   if (resp_data_length > max_payload_size ||
       resp_data_length > kMaxDhPayloadSize) {
+    close_and_wipe_locked();
     return stx_status::out_buffer_length_error;
   }
   const size_t resp_message_calc_size =
       sizeof(secure_message_t) + resp_data_length;
   if (resp_message_calc_size > resp_message_size) {
+    close_and_wipe_locked();
     return stx_status::out_buffer_length_error;
   }
 
   auto *temp_resp_message =
       static_cast<secure_message_t *>(malloc(resp_message_calc_size));
   if (temp_resp_message == nullptr) {
+    close_and_wipe_locked();
     return stx_status::malloc_error;
   }
   scope_guard _t([&temp_resp_message, resp_message_calc_size]() {

@@ -91,7 +91,30 @@ stx_status dh_session_responder::session_request(sgx_dh_msg1_t *dh_msg1,
   }
   std::lock_guard<std::mutex> lock(m_sessions_mutex);
   if (m_all_sessions.size() >= kMaxActiveSessions) {
-    return stx_status::no_available_session_error;
+    for (auto it = m_all_sessions.begin(); it != m_all_sessions.end();) {
+      if (it->second->is_closed()) {
+        it = m_all_sessions.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  if (m_all_sessions.size() >= kMaxActiveSessions) {
+    auto oldest_half_open = m_all_sessions.end();
+    for (auto it = m_all_sessions.begin(); it != m_all_sessions.end(); ++it) {
+      if (it->second->is_in_progress()) {
+        if (oldest_half_open == m_all_sessions.end() ||
+            it->second->order() < oldest_half_open->second->order()) {
+          oldest_half_open = it;
+        }
+      }
+    }
+    if (oldest_half_open != m_all_sessions.end()) {
+      oldest_half_open->second->end_session();
+      m_all_sessions.erase(oldest_half_open);
+    } else {
+      return stx_status::no_available_session_error;
+    }
   }
 
   uint32_t sid = 0;
@@ -112,6 +135,7 @@ stx_status dh_session_responder::session_request(sgx_dh_msg1_t *dh_msg1,
   auto p = std::make_shared<dh_session_responder_instance>();
   p->set_send_request_func(m_send_request_ocall);
   p->set_verify_peer(m_verify_peer_enclave_trust);
+  p->set_order(m_next_order++);
 
   auto status = p->session_request(dh_msg1, sid);
   if (status == stx_status::success) {

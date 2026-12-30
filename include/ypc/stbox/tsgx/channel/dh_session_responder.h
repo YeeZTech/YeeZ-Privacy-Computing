@@ -9,13 +9,19 @@ public:
   stx_status session_request(sgx_dh_msg1_t *dh_msg1, uint32_t session_id);
   stx_status exchange_report(sgx_dh_msg2_t *dh_msg2, sgx_dh_msg3_t *dh_msg3);
   stx_status end_session();
+
+  void set_order(uint64_t order) { m_order = order; }
+  uint64_t order() const { return m_order; }
+
+private:
+  uint64_t m_order = 0;
 };
 
 class dh_session_responder {
 public:
   static constexpr size_t kMaxActiveSessions = 256;
 
-  dh_session_responder() : m_next_session_id(1) {}
+  dh_session_responder() : m_next_session_id(1), m_next_order(1) {}
 
   // Handle the request from Source Enclave for a session
   stx_status session_request(sgx_dh_msg1_t *dh_msg1, uint32_t *session_id);
@@ -57,6 +63,7 @@ protected:
   std::map<uint32_t, std::shared_ptr<dh_session_responder_instance>>
       m_all_sessions;
   uint32_t m_next_session_id;
+  uint64_t m_next_order;
   send_request_func_t m_send_request_ocall;
   verify_peer_func_t m_verify_peer_enclave_trust;
 };
