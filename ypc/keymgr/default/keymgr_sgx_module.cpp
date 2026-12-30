@@ -1,6 +1,7 @@
 #include "ypc/keymgr/default/keymgr_sgx_module.h"
 #include "ekeymgr_u.h"
 #include "sgx_urts.h"
+#include <cstdlib>
 #include <glog/logging.h>
 #include <stdexcept>
 
@@ -16,18 +17,25 @@ uint32_t keymgr_sgx_module::get_ecc_sealed_private_key_size() {
 }
 uint32_t
 keymgr_sgx_module::generate_ecc_key_pair(bref &_pkey,
-                                               bref &_sealed_private_key) {
-  uint8_t *public_key;
-  uint32_t pkey_size;
-  uint8_t *sealed_private_key;
-  uint32_t sealed_size;
+                                         bref &_sealed_private_key) {
+  uint8_t *public_key = nullptr;
+  uint32_t pkey_size = 0;
+  uint8_t *sealed_private_key = nullptr;
+  uint32_t sealed_size = 0;
   stbox::buffer_length_t buf_pub(&pkey_size, &public_key,
                                  get_ecc_public_key_size);
   stbox::buffer_length_t buf_sec(&sealed_size, &sealed_private_key,
                                  ::get_ecc_sealed_private_key_size);
-  auto t = ecall<uint32_t>(::generate_ecc_key_pair, stbox::xmem(buf_pub),
-                           stbox::xlen(buf_pub), stbox::xmem(buf_sec),
-                           stbox::xlen(buf_sec));
+  uint32_t t = 0;
+  try {
+    t = ecall<uint32_t>(::generate_ecc_key_pair, stbox::xmem(buf_pub),
+                        stbox::xlen(buf_pub), stbox::xmem(buf_sec),
+                        stbox::xlen(buf_sec));
+  } catch (...) {
+    std::free(public_key);
+    std::free(sealed_private_key);
+    throw;
+  }
 
   _pkey = bref(public_key, pkey_size);
   _sealed_private_key = bref(sealed_private_key, sealed_size);
@@ -38,12 +46,18 @@ uint32_t keymgr_sgx_module::sign_message(const uint8_t *sealed_private_key,
                                          uint32_t sealed_size,
                                          const uint8_t *data,
                                          uint32_t data_size, bref &_sig) {
-  uint8_t *sig;
-  uint32_t sig_size;
+  uint8_t *sig = nullptr;
+  uint32_t sig_size = 0;
   stbox::buffer_length_t buf_sig(&sig_size, &sig, get_ecc_signature_size);
-  auto t = ecall<uint32_t>(::sign_message, (uint8_t *)sealed_private_key,
-                           sealed_size, (uint8_t *)data, data_size,
-                           stbox::xmem(buf_sig), stbox::xlen(buf_sig));
+  uint32_t t = 0;
+  try {
+    t = ecall<uint32_t>(::sign_message, (uint8_t *)sealed_private_key,
+                        sealed_size, (uint8_t *)data, data_size,
+                        stbox::xmem(buf_sig), stbox::xlen(buf_sig));
+  } catch (...) {
+    std::free(sig);
+    throw;
+  }
 
   _sig = bref(sig, sig_size);
   return t;
@@ -62,16 +76,20 @@ uint32_t keymgr_sgx_module::encrypt_message(const uint8_t *public_key,
                                             const uint8_t *data,
                                             uint32_t data_size,
                                             ypc::bref &_cipher) {
-
-  uint8_t *cipher;
-  uint32_t cipher_size;
+  uint8_t *cipher = nullptr;
+  uint32_t cipher_size = 0;
 
   stbox::buffer_length_t buf_cip(&cipher_size, &cipher,
                                  ::get_encrypted_message_size, data_size);
-
-  auto t = ecall<uint32_t>(::encrypt_message, (uint8_t *)public_key, pkey_size,
-                           (uint8_t *)data, data_size, stbox::xmem(buf_cip),
-                           stbox::xlen(buf_cip));
+  uint32_t t = 0;
+  try {
+    t = ecall<uint32_t>(::encrypt_message, (uint8_t *)public_key, pkey_size,
+                        (uint8_t *)data, data_size, stbox::xmem(buf_cip),
+                        stbox::xlen(buf_cip));
+  } catch (...) {
+    std::free(cipher);
+    throw;
+  }
   _cipher = ypc::bref(cipher, cipher_size);
   return t;
 }
@@ -80,13 +98,19 @@ uint32_t keymgr_sgx_module::decrypt_message(const uint8_t *sealed_private_key,
                                             uint32_t sealed_size,
                                             const uint8_t *cipher,
                                             uint32_t cipher_size, bref &_data) {
-  uint8_t *data;
-  uint32_t data_size;
+  uint8_t *data = nullptr;
+  uint32_t data_size = 0;
   stbox::buffer_length_t buf_data(&data_size, &data,
                                   ::get_decrypted_message_size, cipher_size);
-  auto t = ecall<uint32_t>(::decrypt_message, (uint8_t *)sealed_private_key,
-                           sealed_size, (uint8_t *)cipher, cipher_size,
-                           stbox::xmem(buf_data), stbox::xlen(buf_data));
+  uint32_t t = 0;
+  try {
+    t = ecall<uint32_t>(::decrypt_message, (uint8_t *)sealed_private_key,
+                        sealed_size, (uint8_t *)cipher, cipher_size,
+                        stbox::xmem(buf_data), stbox::xlen(buf_data));
+  } catch (...) {
+    std::free(data);
+    throw;
+  }
 
   _data = bref(data, data_size);
   return t;

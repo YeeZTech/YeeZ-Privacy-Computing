@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <exception>
 #include <string>
+#include <vector>
 
 namespace ypc {
 class component_load_failure : public std::exception {
@@ -45,9 +46,12 @@ public:
 
 protected:
   template <typename T> T get_func_with_name(const std::string &name) {
+    dlerror();
     T r = (T)dlsym(m_lib_handle, name.c_str());
     if (!r) {
-      throw component_sym_failure(m_plugin_path + "::" + name, dlerror());
+      const char *err = dlerror();
+      throw component_sym_failure(m_plugin_path + "::" + name,
+                                  err != nullptr ? err : "unknown dlerror");
     }
     return r;
   }
@@ -81,6 +85,7 @@ protected:
   get_item_number_func_t m_get_item_number;
   get_sample_data_func_t m_get_sample_data;
   get_data_format_func_t m_get_data_format;
+  std::vector<char> m_read_buf;
 };
 
 } // namespace ypc

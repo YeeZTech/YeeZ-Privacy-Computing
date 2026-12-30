@@ -1,6 +1,7 @@
 #pragma once
 #include "ypc/stbox/stx_status.h"
 #include <functional>
+#include <mutex>
 #include <sgx_eid.h>
 #include <sgx_error.h>
 #include <sgx_urts.h>
@@ -33,32 +34,34 @@ public:
 
   template <typename RetType, typename Func, typename... ARGS>
   RetType no_check_ecall(const Func &f, ARGS... args) {
-    sgx_status_t ret = SGX_ERROR_UNEXPECTED;
-    for (;;) {
-      RetType retvalue;
-      ret = f(m_sgx_eid, &retvalue, args...);
-      //! Power transition occured
-      if (ret == SGX_ERROR_ENCLAVE_LOST) {
-        if (m_sgx_eid != 0) {
-          sgx_destroy_enclave(m_sgx_eid);
-        }
-        ret = sgx_create_enclave(m_mod_path.c_str(), YPC_SGX_ENCLAVE_DEBUG_FLAG,
-                                 NULL, NULL, &m_sgx_eid, NULL);
-        if (ret != SGX_SUCCESS) {
-          throw std::runtime_error(status_string(ret));
-        }
-        continue;
-      }
-      if (ret != SGX_SUCCESS) {
-        throw std::runtime_error(status_string(ret));
-      }
-      return retvalue;
+    sgx_enclave_id_t eid = 0;
+    {
+      std::lock_guard<std::mutex> lock(m_eid_mutex);
+      eid = m_sgx_eid;
     }
+    if (eid == 0) {
+      throw std::runtime_error(status_string(SGX_ERROR_INVALID_ENCLAVE_ID));
+    }
+    RetType retvalue{};
+    sgx_status_t ret = f(eid, &retvalue, args...);
+    if (ret == SGX_ERROR_ENCLAVE_LOST) {
+      std::lock_guard<std::mutex> lock(m_eid_mutex);
+      if (m_sgx_eid == eid && m_sgx_eid != 0) {
+        sgx_destroy_enclave(m_sgx_eid);
+        m_sgx_eid = 0;
+      }
+      throw std::runtime_error(status_string(ret));
+    }
+    if (ret != SGX_SUCCESS) {
+      throw std::runtime_error(status_string(ret));
+    }
+    return retvalue;
   }
 
 protected:
   std::string m_mod_path;
   sgx_enclave_id_t m_sgx_eid;
+  mutable std::mutex m_eid_mutex;
 }; // end sgx_module_base
 
 struct function_object_base {
@@ -162,29 +165,30 @@ public:
 
   template <typename RetType, typename Func, typename... ARGS>
   RetType ecall(const Func &f, ARGS... args) {
-    sgx_status_t ret = SGX_ERROR_UNEXPECTED;
+    sgx_enclave_id_t eid = 0;
+    {
+      std::lock_guard<std::mutex> lock(m_eid_mutex);
+      eid = m_sgx_eid;
+    }
+    if (eid == 0) {
+      throw std::runtime_error(status_string(SGX_ERROR_INVALID_ENCLAVE_ID));
+    }
     placeholder_func(internal::mem_init(*this, args)...);
 
-    for (;;) {
-      RetType retvalue;
-      ret = f(m_sgx_eid, &retvalue, internal::et(args)...);
-      //! Power transition occured
-      if (ret == SGX_ERROR_ENCLAVE_LOST) {
-        if (m_sgx_eid != 0) {
-          sgx_destroy_enclave(m_sgx_eid);
-        }
-        ret = sgx_create_enclave(m_mod_path.c_str(), YPC_SGX_ENCLAVE_DEBUG_FLAG,
-                                 NULL, NULL, &m_sgx_eid, NULL);
-        if (ret != SGX_SUCCESS) {
-          throw std::runtime_error(status_string(ret));
-        }
-        continue;
+    RetType retvalue{};
+    sgx_status_t ret = f(eid, &retvalue, internal::et(args)...);
+    if (ret == SGX_ERROR_ENCLAVE_LOST) {
+      std::lock_guard<std::mutex> lock(m_eid_mutex);
+      if (m_sgx_eid == eid && m_sgx_eid != 0) {
+        sgx_destroy_enclave(m_sgx_eid);
+        m_sgx_eid = 0;
       }
-      if (ret != SGX_SUCCESS) {
-        throw std::runtime_error(status_string(ret));
-      }
-      return retvalue;
+      throw std::runtime_error(status_string(ret));
     }
+    if (ret != SGX_SUCCESS) {
+      throw std::runtime_error(status_string(ret));
+    }
+    return retvalue;
   }
 
 private:

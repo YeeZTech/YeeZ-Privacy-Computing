@@ -2,6 +2,8 @@
 #include "eparser_u.h"
 #include "sgx_urts.h"
 #include "ypc/corecommon/package.h"
+#include <cstdlib>
+#include <memory>
 #include <stdexcept>
 
 namespace ypc {
@@ -25,25 +27,29 @@ uint32_t parser_sgx_module::end_parse_data_item() {
 }
 
 uint32_t parser_sgx_module::get_enclave_hash(ypc::bytes &_enclave_hash) {
-  uint32_t hash_size;
-  uint8_t *enclave_hash;
+  uint32_t hash_size = 0;
+  uint8_t *enclave_hash = nullptr;
   stbox::buffer_length_t buf_res(&hash_size, &enclave_hash,
                                  ::get_enclave_hash_size);
   auto t = ecall<uint32_t>(::get_enclave_hash, stbox::xmem(buf_res),
                            stbox::xlen(buf_res));
+  std::unique_ptr<uint8_t, decltype(&std::free)> guard(enclave_hash, &std::free);
 
-  _enclave_hash = ypc::bytes(enclave_hash, hash_size);
+  if (t == stbox::stx_status::success && enclave_hash != nullptr) {
+    _enclave_hash = ypc::bytes(enclave_hash, hash_size);
+  }
   return t;
 }
 
 uint32_t parser_sgx_module::get_analyze_result(ypc::bytes &result) {
-  uint32_t res_size;
-  uint8_t *res;
+  uint32_t res_size = 0;
+  uint8_t *res = nullptr;
   stbox::buffer_length_t buf_res(&res_size, &res, ::get_analyze_result_size);
   auto t = ecall<uint32_t>(::get_analyze_result, stbox::xmem(buf_res),
                            stbox::xlen(buf_res));
+  std::unique_ptr<uint8_t, decltype(&std::free)> guard(res, &std::free);
 
-  if (t == stbox::stx_status::success) {
+  if (t == stbox::stx_status::success && res != nullptr) {
     result = ypc::bytes(res, res_size);
   }
   return t;
