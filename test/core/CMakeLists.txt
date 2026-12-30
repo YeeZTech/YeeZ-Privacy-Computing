@@ -12,6 +12,7 @@ set(srcs
   gtest_sealed_file.cpp
   gtest_ntobject_file.cpp
   gtest_ntjson.cpp
+  gtest_security.cpp
   )
 
 if(SGX_FOUND)
@@ -28,7 +29,7 @@ if(SGX_FOUND)
   target_link_libraries(gtest_core keymgr_module core_parser_module)
 endif()
 
-target_link_libraries(gtest_core common gtest core core_stdeth)
+target_link_libraries(gtest_core common gtest core core_stdeth core_gmssl terminus)
 
 add_test(NAME test-core
   COMMAND gtest_core)
@@ -41,6 +42,11 @@ AddCoverage(gtest_core)
 if(SGX_FOUND)
 add_subdirectory(enclave)
 add_subdirectory(file_enclave)
+add_dependencies(gtest_core
+  file_operator-sign
+  file_operator_read-sign
+  file_operator_write-sign
+  keymgr-sign)
 add_untrusted_library(test_ypc_lib SHARED
   SRCS "test_ypc_module.cpp"
   EDL ./enclave/enclave.edl
@@ -56,4 +62,3 @@ target_link_libraries(gen_sign_for_ypc test_ypc_lib core stbox_common)
 add_dependencies(gen_sign_for_ypc test_ypc_enclave-sign)
 target_link_libraries(gtest_core gtest core stbox_common test_ypc_lib)
 endif()
-
