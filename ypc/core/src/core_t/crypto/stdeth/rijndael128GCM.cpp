@@ -29,12 +29,17 @@ rijndael128GCM::encrypt_with_prefix(const uint8_t *key, uint32_t key_size,
                                     const uint8_t *data, uint32_t data_size,
                                     uint32_t prefix, uint8_t *cipher,
                                     uint32_t cipher_size, uint8_t *out_mac) {
+  if (key == nullptr || cipher == nullptr || out_mac == nullptr ||
+      (data_size > 0 && data == nullptr)) {
+    return stbox::stx_status::invalid_parameter;
+  }
   if (key_size != 16) {
     LOG(ERROR) << "invalid key size: " << key_size << ", expect 16!";
     return stbox::stx_status::ecc_invalid_aes_key_size;
   }
 
-  if (cipher_size != data_size + INITIALIZATION_VECTOR_SIZE) {
+  if (static_cast<uint64_t>(cipher_size) !=
+      static_cast<uint64_t>(data_size) + INITIALIZATION_VECTOR_SIZE) {
     LOG(ERROR) << "cipher size (" << cipher_size
                << ") should equal to data_size (" << data_size
                << ") + INITIALIZATION_VECTOR_SIZE";
@@ -44,8 +49,10 @@ rijndael128GCM::encrypt_with_prefix(const uint8_t *key, uint32_t key_size,
   uint8_t mac_text[AAD_MAC_TEXT_LEN];
   memset(mac_text, 0, AAD_MAC_TEXT_LEN);
   memcpy(mac_text, aad_mac_text, AAD_MAC_TEXT_LEN);
-  auto *p_prefix = (uint32_t *)(mac_text + AAD_MAC_PREFIX_POS);
-  *p_prefix = prefix;
+  mac_text[AAD_MAC_PREFIX_POS + 0] = static_cast<uint8_t>(prefix & 0xffu);
+  mac_text[AAD_MAC_PREFIX_POS + 1] = static_cast<uint8_t>((prefix >> 8) & 0xffu);
+  mac_text[AAD_MAC_PREFIX_POS + 2] = static_cast<uint8_t>((prefix >> 16) & 0xffu);
+  mac_text[AAD_MAC_PREFIX_POS + 3] = static_cast<uint8_t>((prefix >> 24) & 0xffu);
 
   uint8_t *p_iv_text = cipher + data_size;
   auto se_ret = sgx_read_rand(p_iv_text, INITIALIZATION_VECTOR_SIZE);
@@ -65,12 +72,17 @@ rijndael128GCM::decrypt_with_prefix(const uint8_t *key, uint32_t key_size,
                                     const uint8_t *cipher, uint32_t cipher_size,
                                     uint32_t prefix, uint8_t *data,
                                     uint32_t data_size, const uint8_t *in_mac) {
+  if (key == nullptr || cipher == nullptr || in_mac == nullptr ||
+      (data_size > 0 && data == nullptr)) {
+    return stbox::stx_status::invalid_parameter;
+  }
   if (key_size != 16) {
     LOG(ERROR) << "invalid key size: " << key_size << ", expect 16!";
     return stbox::stx_status::ecc_invalid_aes_key_size;
   }
 
-  if (cipher_size != data_size + INITIALIZATION_VECTOR_SIZE) {
+  if (static_cast<uint64_t>(cipher_size) !=
+      static_cast<uint64_t>(data_size) + INITIALIZATION_VECTOR_SIZE) {
     LOG(ERROR) << "cipher size (" << cipher_size
                << ") should equal to data_size (" << data_size
                << ") + INITIALIZATION_VECTOR_SIZE";
@@ -80,8 +92,10 @@ rijndael128GCM::decrypt_with_prefix(const uint8_t *key, uint32_t key_size,
   uint8_t mac_text[AAD_MAC_TEXT_LEN];
   memset(mac_text, 0, AAD_MAC_TEXT_LEN);
   memcpy(mac_text, aad_mac_text, AAD_MAC_TEXT_LEN);
-  auto *p_prefix = (uint32_t *)(mac_text + AAD_MAC_PREFIX_POS);
-  *p_prefix = prefix;
+  mac_text[AAD_MAC_PREFIX_POS + 0] = static_cast<uint8_t>(prefix & 0xffu);
+  mac_text[AAD_MAC_PREFIX_POS + 1] = static_cast<uint8_t>((prefix >> 8) & 0xffu);
+  mac_text[AAD_MAC_PREFIX_POS + 2] = static_cast<uint8_t>((prefix >> 16) & 0xffu);
+  mac_text[AAD_MAC_PREFIX_POS + 3] = static_cast<uint8_t>((prefix >> 24) & 0xffu);
 
   const uint8_t *p_iv_text = cipher + data_size;
 

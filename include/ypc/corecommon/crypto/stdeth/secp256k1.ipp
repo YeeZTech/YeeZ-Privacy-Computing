@@ -8,8 +8,12 @@
 #include "ypc/stbox/tsgx/secp256k1/secp256k1_recovery.h"
 #ifdef YPC_SGX
 #include "ypc/stbox/tsgx/log.h"
+#include <cstring>
+#include <sgx_trts.h>
 #else
 #include <glog/logging.h>
+#include <openssl/crypto.h>
+#include <openssl/rand.h>
 #endif
 
 namespace ypc{
@@ -21,7 +25,24 @@ public:
   secp256k1_context_i(){
     m_ctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY |
                                    SECP256K1_CONTEXT_SIGN);
-
+    if (m_ctx != nullptr) {
+      uint8_t seed[32] = {0};
+#ifdef YPC_SGX
+      if (sgx_read_rand(seed, sizeof(seed)) == SGX_SUCCESS) {
+        if (secp256k1_context_randomize(m_ctx, seed) != 1) {
+          LOG(WARNING) << "secp256k1_context_randomize failed";
+        }
+      }
+      memset_s(seed, sizeof(seed), 0, sizeof(seed));
+#else
+      if (RAND_bytes(seed, sizeof(seed)) == 1) {
+        if (secp256k1_context_randomize(m_ctx, seed) != 1) {
+          LOG(WARNING) << "secp256k1_context_randomize failed";
+        }
+      }
+      OPENSSL_cleanse(seed, sizeof(seed));
+#endif
+    }
   }
   virtual ~secp256k1_context_i(){
     secp256k1_context_destroy(m_ctx);
@@ -179,6 +200,22 @@ uint32_t secp256k1::verify_signature(
                << (uint32_t)se_ret;
     return stbox::stx_status::ecc_secp256k1_ecdsa_sign_recoverable_error;
   }
+  secp256k1_pubkey recovered_pkey = {};
+  if (secp256k1_ecdsa_recover(ctx, &recovered_pkey, &rsig, data) != 1) {
+    LOG(ERROR) << "secp256k1_ecdsa_recover failed";
+    return stbox::stx_status::ecc_secp256_ecdsa_verify_error;
+  }
+  uint8_t recovered_uncompressed[65] = {0};
+  size_t recovered_len = sizeof(recovered_uncompressed);
+  if (secp256k1_ec_pubkey_serialize(ctx, recovered_uncompressed, &recovered_len,
+                                    &recovered_pkey,
+                                    SECP256K1_EC_UNCOMPRESSED) != 1 ||
+      recovered_len != sizeof(recovered_uncompressed) ||
+      memcmp(recovered_uncompressed, uncompressed, sizeof(uncompressed)) != 0) {
+    LOG(ERROR) << "recovered public key does not match expected public key";
+    return stbox::stx_status::ecc_secp256_ecdsa_verify_error;
+  }
+
   secp256k1_ecdsa_signature secp256k1_sig;
   se_ret = secp256k1_ecdsa_recoverable_signature_convert(
       ctx, &secp256k1_sig, &rsig);
@@ -188,7 +225,6 @@ uint32_t secp256k1::verify_signature(
     return stbox::stx_status::ecc_secp256k1_ecdsa_sign_recoverable_error;
   }
 
-  //auto hash = stbox::eth::msg_hash(data, data_size);
   se_ret = secp256k1_ecdsa_verify(ctx, &secp256k1_sig,
                                                 data, &secp256k1_pkey);
 

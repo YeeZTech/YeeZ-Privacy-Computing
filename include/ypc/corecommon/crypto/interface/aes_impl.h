@@ -5,6 +5,13 @@
 namespace ypc {
 namespace crypto {
 namespace internal {
+inline void secure_wipe_bytes(uint8_t *ptr, size_t len) noexcept {
+  volatile uint8_t *p = ptr;
+  while (len--) {
+    *p++ = 0;
+  }
+}
+
 template <typename EC, typename AES, typename ECDH> class aes_gcm_impl {
   typedef EC ecc_t;
   typedef AES aes_t;
@@ -33,6 +40,15 @@ public:
       return stbox::stx_status::aes_invalid_cipher_size;
     }
     bytes gskey(ecc_t::get_private_key_size());
+    bytes shared_key(ecdh_t::get_ecdh_shared_key_size());
+    struct wipe_guard {
+      bytes &a;
+      bytes &b;
+      ~wipe_guard() {
+        if (!a.empty()) secure_wipe_bytes(a.data(), a.size());
+        if (!b.empty()) secure_wipe_bytes(b.data(), b.size());
+      }
+    } _wipe{gskey, shared_key};
 
     // we may cache this for performance
     uint32_t ret = ecc_t::gen_private_key(gskey.size(), gskey.data());
@@ -46,7 +62,6 @@ public:
     if (ret) {
       return ret;
     }
-    bytes shared_key(ecdh_t::get_ecdh_shared_key_size());
     ret = ecdh_t::ecdh_shared_key(gskey.data(), gskey.size(), public_key,
                                   pkey_size, shared_key.data(),
                                   shared_key.size());
@@ -103,6 +118,12 @@ public:
     }
 
     bytes shared_key(ecdh_t::get_ecdh_shared_key_size());
+    struct wipe_guard {
+      bytes &a;
+      ~wipe_guard() {
+        if (!a.empty()) secure_wipe_bytes(a.data(), a.size());
+      }
+    } _wipe{shared_key};
 
     uint32_t ret = ecdh_t::ecdh_shared_key(
         private_key, private_key_size,
