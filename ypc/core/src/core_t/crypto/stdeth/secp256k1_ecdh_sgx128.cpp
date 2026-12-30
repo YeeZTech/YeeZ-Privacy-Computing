@@ -28,12 +28,14 @@ extern secp256k1_context *init_secp256k1_context();
 static int ecdh_hash_function_sha256(unsigned char *output,
                                      const unsigned char *x,
                                      const unsigned char *y, void *data) {
+  (void)data;
   uint8_t buf[33];
   unsigned char version = (y[31] & 0x01) | 0x02;
   buf[0] = version;
   memcpy(buf + 1, x, 32);
-  sgx_sha256_msg(buf, 33, (sgx_sha256_hash_t *)output);
-  return 1;
+  sgx_status_t ret = sgx_sha256_msg(buf, 33, (sgx_sha256_hash_t *)output);
+  memset_s(buf, sizeof(buf), 0, sizeof(buf));
+  return ret == SGX_SUCCESS ? 1 : 0;
 }
 
 static sgx_status_t derive_key(const sgx_ec256_dh_shared_t *shared_key,
@@ -66,6 +68,7 @@ static sgx_status_t derive_key(const sgx_ec256_dh_shared_t *shared_key,
   uint32_t derivation_buffer_length = EC_DERIVATION_BUFFER_SIZE(label_length);
   auto *p_derivation_buffer = (uint8_t *)malloc(derivation_buffer_length);
   if (p_derivation_buffer == NULL) {
+    memset_s(&key_derive_key, sizeof(key_derive_key), 0, sizeof(key_derive_key));
     return SGX_ERROR_OUT_OF_MEMORY;
   }
   memset(p_derivation_buffer, 0, derivation_buffer_length);
@@ -75,16 +78,19 @@ static sgx_status_t derive_key(const sgx_ec256_dh_shared_t *shared_key,
   /*label*/
   memcpy(&p_derivation_buffer[1], label, label_length);
   /*output_key_len=0x0080*/
-  auto *key_len =
-      (uint16_t *)&p_derivation_buffer[derivation_buffer_length - 2];
-  *key_len = 0x0080;
+  const uint16_t out_bits = 0x0080;
+  memcpy(&p_derivation_buffer[derivation_buffer_length - 2], &out_bits,
+         sizeof(out_bits));
 
   se_ret = sgx_rijndael128_cmac_msg(
       (sgx_cmac_128bit_key_t *)&key_derive_key, p_derivation_buffer,
       derivation_buffer_length, (sgx_cmac_128bit_tag_t *)derived_key);
   memset_s(&key_derive_key, sizeof(key_derive_key), 0, sizeof(key_derive_key));
+  memset_s(p_derivation_buffer, derivation_buffer_length, 0,
+           derivation_buffer_length);
   free(p_derivation_buffer);
   if (SGX_SUCCESS != se_ret) {
+    memset_s(derived_key, sizeof(*derived_key), 0, sizeof(*derived_key));
     INTERNAL_SGX_ERROR_CODE_CONVERTOR(se_ret);
   }
   return se_ret;
@@ -125,19 +131,23 @@ uint32_t secp256k1_ecdh_sgx128::ecdh_shared_key(
     LOG(ERROR) << "invalid secp256k1 peer public key";
     return stbox::stx_status::ecc_secp256k1_ecdh_error;
   }
-  sgx_ec256_dh_shared_t ec256_dh_shared_key;
-  se_ret =
-      (sgx_status_t)secp256k1_ecdh(ctx, (uint8_t *)&ec256_dh_shared_key, &lpkey,
-                                   skey, ecdh_hash_function_sha256, NULL);
+  sgx_ec256_dh_shared_t ec256_dh_shared_key = {};
+  int ecdh_ok =
+      secp256k1_ecdh(ctx, (uint8_t *)&ec256_dh_shared_key, &lpkey, skey,
+                     ecdh_hash_function_sha256, NULL);
 
-  if (se_ret == 0) {
-    LOG(ERROR) << "secp256k1_ecdh returns: " << (uint32_t)se_ret;
+  if (ecdh_ok == 0) {
+    memset_s(&ec256_dh_shared_key, sizeof(ec256_dh_shared_key), 0,
+             sizeof(ec256_dh_shared_key));
+    LOG(ERROR) << "secp256k1_ecdh failed";
     return stbox::stx_status::ecc_secp256k1_ecdh_error;
   }
   uint32_t aad_mac_len = strlen(aad_mac_text);
   se_ret =
       (sgx_status_t)derive_key(&ec256_dh_shared_key, aad_mac_text, aad_mac_len,
                                (sgx_ec_key_128bit_t *)shared_key);
+  memset_s(&ec256_dh_shared_key, sizeof(ec256_dh_shared_key), 0,
+           sizeof(ec256_dh_shared_key));
   return se_ret;
 }
 }

@@ -198,8 +198,12 @@ uint32_t load_key_pair_if_not_exist(uint8_t *pkey_ptr, uint32_t pkey_size,
     return SGX_SUCCESS;
   }
 
-  uint32_t sealed_size = stbox::crypto::device_sealer<
-      stbox::crypto::intel_sgx>::get_sealed_data_size(*skey_size);
+#ifndef YPC_SEAL_AAD
+#define YPC_SEAL_AAD "tech.yeez.key.manager"
+#endif
+  uint32_t sealed_size = stbox::crypto::raw_device_sealer<
+      stbox::crypto::intel_sgx>::get_sealed_data_size_with_aad(*skey_size,
+                                                               YPC_SEAL_AAD);
   stbox::bytes sealed_key(sealed_size);
 
   std::string key_path(KEY_PATH);
@@ -211,8 +215,9 @@ uint32_t load_key_pair_if_not_exist(uint8_t *pkey_ptr, uint32_t pkey_size,
     return ret;
   }
 
-  ret = stbox::crypto::raw_device_sealer<stbox::crypto::intel_sgx>::unseal_data(
-      sealed_key.data(), sealed_key.size(), skey_ptr, *skey_size);
+  ret = stbox::crypto::raw_device_sealer<stbox::crypto::intel_sgx>::
+      unseal_data_with_aad(sealed_key.data(), sealed_key.size(), skey_ptr,
+                           *skey_size, YPC_SEAL_AAD);
   if (ret) {
     LOG(ERROR) << "unseal_data got: " << stbox::status_string(ret);
   }
@@ -528,8 +533,10 @@ uint32_t check_key_pair_valid(const uint8_t *sealed_private_key,
     if (pkey_size != ecc::get_public_key_size()) {
       return stbox::stx_status::ecc_invalid_pkey_size;
     }
-    const uint32_t expected_sealed = stbox::crypto::device_sealer<
-        stbox::crypto::intel_sgx>::get_sealed_data_size(ecc::get_private_key_size());
+    const uint32_t expected_sealed =
+        stbox::crypto::raw_device_sealer<stbox::crypto::intel_sgx>::
+            get_sealed_data_size_with_aad(ecc::get_private_key_size(),
+                                          YPC_SEAL_AAD);
     if (sealed_size < expected_sealed) {
       return stbox::stx_status::invalid_parameter;
     }
@@ -539,9 +546,9 @@ uint32_t check_key_pair_valid(const uint8_t *sealed_private_key,
         memset_s(skey.data(), skey.size(), 0, skey.size());
       }
     });
-    uint32_t ret =
-        stbox::crypto::raw_device_sealer<stbox::crypto::intel_sgx>::unseal_data(
-            sealed_private_key, sealed_size, skey.data(), skey.size());
+    uint32_t ret = stbox::crypto::raw_device_sealer<stbox::crypto::intel_sgx>::
+        unseal_data_with_aad(sealed_private_key, sealed_size, skey.data(),
+                             skey.size(), YPC_SEAL_AAD);
     if (ret != 0U) {
       return ret;
     }

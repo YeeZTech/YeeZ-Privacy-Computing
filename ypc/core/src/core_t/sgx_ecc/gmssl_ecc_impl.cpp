@@ -8,5 +8,6 @@
 
 using ecc = ypc::crypto::gmssl_sgx_crypto;
 using sealer = stbox::crypto::raw_device_sealer<stbox::crypto::intel_sgx>;
+#define YPC_SEAL_AAD "tech.yeez.key.manager.gmssl"
 
 #include "ecc_impl.ipp"

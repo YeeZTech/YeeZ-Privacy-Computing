@@ -3,24 +3,29 @@
 #include <cstring>
 #include <exception>
 
+#ifndef YPC_SEAL_AAD
+#define YPC_SEAL_AAD "tech.yeez.key.manager"
+#endif
+
 #define ECC_ECALL_CATCH(fn_name)                                               \
+  catch (const std::bad_alloc &) {                                             \
+    return static_cast<uint32_t>(stbox::stx_status::error_out_of_memory);      \
+  }                                                                            \
   catch (const stbox::st_error &e) {                                           \
-    LOG(ERROR) << fn_name << " got st_error: " << e.what();                    \
     return static_cast<uint32_t>(e.status());                                  \
   }                                                                            \
-  catch (const std::exception &e) {                                            \
-    LOG(ERROR) << fn_name << " got exception: " << e.what();                   \
+  catch (const std::exception &) {                                             \
     return static_cast<uint32_t>(stbox::stx_status::error_unexpected);         \
   }                                                                            \
   catch (...) {                                                                \
-    LOG(ERROR) << fn_name << " got unknown exception";                         \
     return static_cast<uint32_t>(stbox::stx_status::error_unexpected);         \
   }
 
 uint64_t stbox_ecc_version() { return YPC_ECC_T_VERSION.data(); }
 uint32_t get_ecc_public_key_size() { return ecc::get_public_key_size(); }
 uint32_t get_ecc_sealed_private_key_size() {
-  return sealer::get_sealed_data_size(ecc::get_private_key_size());
+  return sealer::get_sealed_data_size_with_aad(ecc::get_private_key_size(),
+                                               YPC_SEAL_AAD);
 }
 
 uint32_t get_ecc_signature_size() { return ecc::get_signature_size(); }
@@ -30,15 +35,15 @@ uint32_t generate_ecc_key_pair(uint8_t *public_key, uint32_t pkey_size,
                                uint32_t sealed_size) {
   try {
   if (public_key == NULL || sealed_private_key == NULL) {
-    return SGX_ERROR_OUT_OF_MEMORY;
+    return stbox::stx_status::invalid_parameter;
   }
   if (pkey_size != ecc::get_public_key_size()) {
     LOG(ERROR) << "invalid pkey size " << pkey_size << ", expect "
                << ecc::get_public_key_size();
     return stbox::stx_status::ecc_invalid_pkey_size;
   }
-  uint32_t expected_sealed_size =
-      sealer::get_sealed_data_size(ecc::get_private_key_size());
+  uint32_t expected_sealed_size = sealer::get_sealed_data_size_with_aad(
+      ecc::get_private_key_size(), YPC_SEAL_AAD);
   if (sealed_size < expected_sealed_size) {
     LOG(ERROR) << "invalid sealed size " << sealed_size << ", expect at least "
                << expected_sealed_size;
@@ -66,8 +71,9 @@ uint32_t generate_ecc_key_pair(uint8_t *public_key, uint32_t pkey_size,
     LOG(ERROR) << "failed to gen public key " << se_ret;
     return se_ret;
   }
-  return sealer::seal_data(skey.data(), skey.size(), sealed_private_key,
-                           sealed_size);
+  return sealer::seal_data_with_aad(skey.data(), skey.size(),
+                                    sealed_private_key, sealed_size,
+                                    YPC_SEAL_AAD);
   }
   ECC_ECALL_CATCH("generate_ecc_key_pair")
 }
@@ -90,8 +96,8 @@ uint32_t generate_ecc_pkey_from_sealed_skey(uint8_t *sealed_key,
       memset_s(skey.data(), skey.size(), 0, skey.size());
     }
   });
-  auto se_ret =
-      sealer::unseal_data(sealed_key, sealed_size, skey.data(), skey.size());
+  auto se_ret = sealer::unseal_data_with_aad(
+      sealed_key, sealed_size, skey.data(), skey.size(), YPC_SEAL_AAD);
   if (se_ret) {
     LOG(ERROR) << "failed to unseal private key " << se_ret;
     return se_ret;
@@ -134,8 +140,8 @@ uint32_t sign_message(uint8_t *sealed_private_key, uint32_t sealed_size,
       memset_s(skey.data(), skey.size(), 0, skey.size());
     }
   });
-  auto se_ret = sealer::unseal_data(sealed_private_key, sealed_size,
-                                    skey.data(), skey.size());
+  auto se_ret = sealer::unseal_data_with_aad(
+      sealed_private_key, sealed_size, skey.data(), skey.size(), YPC_SEAL_AAD);
   if (se_ret) {
     LOG(ERROR) << "failed to unseal private key " << se_ret;
     return se_ret;
@@ -222,8 +228,8 @@ uint32_t decrypt_message(uint8_t *sealed_private_key, uint32_t sealed_size,
       memset_s(skey.data(), skey.size(), 0, skey.size());
     }
   });
-  auto se_ret = sealer::unseal_data(sealed_private_key, sealed_size,
-                                    skey.data(), skey.size());
+  auto se_ret = sealer::unseal_data_with_aad(
+      sealed_private_key, sealed_size, skey.data(), skey.size(), YPC_SEAL_AAD);
   if (se_ret) {
     LOG(ERROR) << "failed to unseal private key " << se_ret;
     return se_ret;

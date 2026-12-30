@@ -4,6 +4,7 @@
 #include "ypc/stbox/stx_status.h"
 #include "ypc/stbox/tsgx/secp256k1/secp256k1.h"
 #include "ypc/stbox/tsgx/secp256k1/secp256k1_ecdh.h"
+#include <openssl/crypto.h>
 
 #define AAD_MAC_TEXT_LEN 64
 static char aad_mac_text[AAD_MAC_TEXT_LEN] = "tech.yeez.key.manager";
@@ -19,12 +20,14 @@ extern secp256k1_context *init_secp256k1_context();
 static int ecdh_hash_function_sha256(unsigned char *output,
                                      const unsigned char *x,
                                      const unsigned char *y, void *data) {
+  (void)data;
   uint8_t buf[33];
   unsigned char version = (y[31] & 0x01) | 0x02;
   buf[0] = version;
   memcpy(buf + 1, x, 32);
-  ::ypc::openssl::sgx::sha256_msg(buf, 33, output);
-  return 1;
+  int ret = ::ypc::openssl::sgx::sha256_msg(buf, 33, output);
+  OPENSSL_cleanse(buf, sizeof(buf));
+  return ret == 0 ? 1 : 0;
 }
 
 int derive_key(const uint8_t *shared_key, size_t shared_key_len,
@@ -33,11 +36,10 @@ int derive_key(const uint8_t *shared_key, size_t shared_key_len,
   int se_ret = 0;
   ypc::bytes key_derive_key(16);
 
-  // memset(cmac_key, 0, MAC_KEY_SIZE);
-
   se_ret = ::ypc::openssl::sgx::rijndael128_cmac_msg(
       cmac_key, shared_key, shared_key_len, key_derive_key.data());
   if (se_ret != 0) {
+    OPENSSL_cleanse(key_derive_key.data(), key_derive_key.size());
     return se_ret;
   }
 
@@ -50,14 +52,17 @@ int derive_key(const uint8_t *shared_key, size_t shared_key_len,
   memcpy(&p_derivation_buffer[1], label, label_length);
   /*output_key_len=0x0080*/
   p_derivation_buffer[p_derivation_buffer.size() - 3] = 0;
-  auto *key_len =
-      (uint16_t *)&p_derivation_buffer[derivation_buffer_length - 2];
-  *key_len = 0x0080;
+  const uint16_t out_bits = 0x0080;
+  memcpy(&p_derivation_buffer[derivation_buffer_length - 2], &out_bits,
+         sizeof(out_bits));
 
   se_ret = ::ypc::openssl::sgx::rijndael128_cmac_msg(
       key_derive_key.data(), p_derivation_buffer.data(),
       derivation_buffer_length, derived_128bit_key);
+  OPENSSL_cleanse(key_derive_key.data(), key_derive_key.size());
+  OPENSSL_cleanse(p_derivation_buffer.data(), p_derivation_buffer.size());
   if (se_ret != 0) {
+    OPENSSL_cleanse(derived_128bit_key, 16);
     return se_ret;
   }
   return 0;
@@ -102,12 +107,14 @@ uint32_t secp256k1_ecdh_sgx128::ecdh_shared_key(
                                ecdh_hash_function_sha256, NULL);
 
   if (0 == se_ret) {
-    LOG(ERROR) << "secp256k1_ecdh returns: " << (uint32_t)se_ret;
+    OPENSSL_cleanse(ec256_dh_shared_key.data(), ec256_dh_shared_key.size());
+    LOG(ERROR) << "secp256k1_ecdh failed";
     return stbox::stx_status::ecc_secp256k1_ecdh_error;
   }
   uint32_t aad_mac_len = strlen(aad_mac_text);
   se_ret = derive_key(ec256_dh_shared_key.data(), ec256_dh_shared_key.size(),
                       aad_mac_text, aad_mac_len, shared_key);
+  OPENSSL_cleanse(ec256_dh_shared_key.data(), ec256_dh_shared_key.size());
   return se_ret;
 }
 }
