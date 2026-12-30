@@ -38,7 +38,10 @@ public:
     m_data_reach_end = false;
   }
 
-  virtual ~sealed_data_provider() { wipe_private_key(); }
+  virtual ~sealed_data_provider() {
+    wipe_items();
+    wipe_private_key();
+  }
 
   virtual bool process() {
     if (m_data_reach_end) {
@@ -55,66 +58,72 @@ public:
           hash_and_pkey.data(), hash_and_pkey.size(), &t_sealed_data,
           &t_sealed_data_len);
 
-      if (ret != stbox::stx_status::success) {
+      if (ret == stbox::stx_status::sealed_file_reach_end) {
+        wipe_items();
         m_data_reach_end = true;
         return false;
+      }
+      if (ret != stbox::stx_status::success) {
+        wipe_items();
+        m_data_reach_end = true;
+        throw std::runtime_error("next_data_batch failed");
       }
       if (t_sealed_data == nullptr || t_sealed_data_len == 0 ||
           t_sealed_data_len > kMaxBatchSize ||
           sgx_is_outside_enclave(t_sealed_data, t_sealed_data_len) == 0) {
         LOG(ERROR) << "invalid untrusted batch buffer from next_data_batch";
+        wipe_items();
         m_data_reach_end = true;
-        return false;
+        throw std::runtime_error("invalid untrusted batch buffer");
       }
       sgx_lfence();
 
       typedef nt<stbox::bytes> ntt;
-      try {
-        // We need move the sealed data from untrusted memory to trusted memory
-        stbox::bytes sealed_data(t_sealed_data_len);
-        memcpy(sealed_data.data(), t_sealed_data, t_sealed_data_len);
+      // Copy untrusted sealed batch into enclave memory before decryption.
+      stbox::bytes sealed_data(t_sealed_data_len);
+      memcpy(sealed_data.data(), t_sealed_data, t_sealed_data_len);
 
-        // TODO we may optimize this by reusing the shared key
-        stbox::bytes msg;
-        stbox::scope_guard _wipe_msg([&msg]() {
-          if (!msg.empty()) {
-            memset_s(msg.data(), msg.size(), 0, msg.size());
-          }
-        });
-        ret = crypto::decrypt_message_with_prefix(
-            m_private_key, sealed_data, msg, ypc::utc::crypto_prefix_arbitrary);
-        if (ret) {
-          LOG(ERROR) << "decrypt_message_with_prefix fail: "
-                     << stbox::status_string(ret);
-          m_data_reach_end = true;
-          return false;
+      stbox::bytes msg;
+      stbox::scope_guard _wipe_msg([&msg]() {
+        if (!msg.empty()) {
+          memset_s(msg.data(), msg.size(), 0, msg.size());
         }
-        auto pkg = make_package<ntt::batch_data_pkg_t>::from_bytes(msg);
-        m_items = pkg.get<ntt::batch_data>();
-        if (m_items.size() == 0) {
-          m_data_reach_end = true;
-          return false;
-        }
-
-        for (const auto &b : m_items) {
-          stbox::bytes k = m_actual_data_hash + b;
-          if (crypto::hash_256(k, m_actual_data_hash) != 0) {
-            m_data_reach_end = true;
-            return false;
-          }
-        }
-
-        m_item_index = 0;
-        return true;
-      } catch (const std::exception &e) {
-        LOG(ERROR) << "make_package got: " << e.what();
+      });
+      ret = crypto::decrypt_message_with_prefix(
+          m_private_key, sealed_data, msg, ypc::utc::crypto_prefix_arbitrary);
+      if (ret != 0) {
+        LOG(ERROR) << "decrypt_message_with_prefix fail: "
+                   << stbox::status_string(ret);
+        wipe_items();
+        m_data_reach_end = true;
+        throw std::runtime_error("sealed_data_provider decrypt failed");
+      }
+      auto pkg = make_package<ntt::batch_data_pkg_t>::from_bytes(msg);
+      wipe_items();
+      m_items = pkg.get<ntt::batch_data>();
+      if (m_items.empty()) {
         m_data_reach_end = true;
         return false;
       }
+
+      for (const auto &b : m_items) {
+        stbox::bytes k = m_actual_data_hash + b;
+        if (crypto::hash_256(k, m_actual_data_hash) != 0) {
+          wipe_items();
+          m_data_reach_end = true;
+          throw std::runtime_error("sealed_data_provider hash_256 failed");
+        }
+      }
+
+      m_item_index = 0;
+      return true;
     }
   }
 
   virtual data_source_output_t output_value() {
+    if (m_item_index >= m_items.size()) {
+      throw std::out_of_range("sealed_data_provider::output_value out of range");
+    }
     data_source_output_t ret;
     ret.set<nt<bytes>::data>(m_items[m_item_index]);
     return ret;
@@ -124,6 +133,15 @@ public:
   const bytes &private_key() const { return m_private_key; }
 
 protected:
+  void wipe_items() noexcept {
+    for (auto &item : m_items) {
+      if (!item.empty() && item.data() != nullptr) {
+        memset_s(item.data(), item.size(), 0, item.size());
+      }
+    }
+    m_items.clear();
+  }
+
   void wipe_private_key() noexcept {
     if (!m_private_key.empty()) {
       memset_s(m_private_key.data(), m_private_key.size(), 0,

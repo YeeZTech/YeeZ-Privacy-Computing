@@ -36,8 +36,9 @@ public:
 
       m_data = ntpackage_item_parser<stbox::byte_t, NTObj>::parser(data.data(),
                                                                    data.size());
-    } catch (const std::exception &e) {
+    } catch (const std::exception &) {
       LOG(ERROR) << "failed to convert to type";
+      base::consume_input_value();
       return false;
     }
     base::consume_input_value();

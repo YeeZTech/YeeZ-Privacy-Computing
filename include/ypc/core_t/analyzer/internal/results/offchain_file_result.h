@@ -30,7 +30,14 @@ public:
     auto pkg =
         ypc::make_package<typename ntt::offchain_result_package_t>::from_bytes(
             result_var::m_result);
-    m_encrypted_result_hash = pkg.get<ntt::encrypted_result_hash>();
+    // Wipe serialized plaintext key from result_var::m_result immediately.
+    if (!result_var::m_result.empty() && result_var::m_result.data() != nullptr) {
+      memset_s(result_var::m_result.data(), result_var::m_result.size(), 0,
+               result_var::m_result.size());
+    }
+    result_var::m_result = stbox::bytes();
+
+    auto file_result_hash = pkg.get<ntt::encrypted_result_hash>();
     m_tmp_pkey = pkg.get<ntt::pkey>();
     auto skey = pkg.get<ntt::result_encrypt_key>();
     stbox::scope_guard _wipe_skey([&skey]() {
@@ -39,17 +46,37 @@ public:
       }
     });
     auto rs = pkg.get<ntt::encrypted_result>();
+    stbox::scope_guard _wipe_rs([&rs]() {
+      if (!rs.empty()) {
+        memset_s(rs.data(), rs.size(), 0, rs.size());
+      }
+    });
 
-    auto status = crypto::encrypt_message_with_prefix(
+    stbox::bytes derived_tmp_pkey;
+    auto status = crypto::generate_pkey_from_skey(skey, derived_tmp_pkey);
+    if (status != stbox::stx_status::success) {
+      LOG(ERROR) << "error verifying tmp skey: " << status;
+      return status;
+    }
+    if (derived_tmp_pkey != m_tmp_pkey) {
+      LOG(ERROR) << "offchain_file_result tmp skey/pkey mismatch";
+      return stbox::stx_status::kmgr_pkey_skey_mismatch;
+    }
+
+    status = crypto::encrypt_message_with_prefix(
         m_tmp_pkey, rs, utc::crypto_prefix_arbitrary, m_encrypted_result_str);
     if (status != stbox::stx_status::success) {
       LOG(ERROR) << "error for encrypt_message: " << status;
       return status;
     }
 
-    // replace with m_encrypted_result_hash
-    // stbox::bytes hash_m;
-    // crypto::hash_256(m_encrypted_result_str, hash_m);
+    // Bind both the offchain file hash and the encrypted metadata payload.
+    status = crypto::hash_256(file_result_hash + m_encrypted_result_str,
+                              m_encrypted_result_hash);
+    if (status != stbox::stx_status::success) {
+      LOG(ERROR) << "error for hash_256 offchain_file_result: " << status;
+      return status;
+    }
 
     stbox::bytes pkey_a;
     status = crypto::generate_pkey_from_skey(m_private_key, pkey_a);

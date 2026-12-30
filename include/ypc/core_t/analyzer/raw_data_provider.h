@@ -47,52 +47,52 @@ public:
               m_expect_data_hash.data(), m_expect_data_hash.size(),
               &t_sealed_data, &t_sealed_data_len));
 
-      if (ret != stbox::stx_status::success) {
+      if (ret == stbox::stx_status::sealed_file_reach_end) {
         m_data_reach_end = true;
         return false;
+      }
+      if (ret != stbox::stx_status::success) {
+        m_data_reach_end = true;
+        throw std::runtime_error("next_data_batch failed");
       }
       if (t_sealed_data == nullptr || t_sealed_data_len == 0 ||
           t_sealed_data_len > kMaxBatchSize ||
           sgx_is_outside_enclave(t_sealed_data, t_sealed_data_len) == 0) {
         LOG(ERROR) << "invalid untrusted batch buffer from next_data_batch";
         m_data_reach_end = true;
-        return false;
+        throw std::runtime_error("invalid untrusted batch buffer");
       }
       sgx_lfence();
 
       typedef nt<stbox::bytes> ntt;
-      try {
-        // We need move the sealed data from untrusted memory to trusted memory
-        stbox::bytes sealed_data(t_sealed_data_len);
-        memcpy(sealed_data.data(), t_sealed_data, t_sealed_data_len);
-        auto pkg = make_package<ntt::batch_data_pkg_t>::from_bytes(sealed_data);
+      // Copy untrusted batch data into enclave memory before parsing.
+      stbox::bytes sealed_data(t_sealed_data_len);
+      memcpy(sealed_data.data(), t_sealed_data, t_sealed_data_len);
+      auto pkg = make_package<ntt::batch_data_pkg_t>::from_bytes(sealed_data);
 
-        m_items = pkg.get<ntt::batch_data>();
-        if (m_items.size() == 0) {
-          m_data_reach_end = true;
-          return false;
-        }
-
-        for (const auto &b : m_items) {
-          stbox::bytes k = m_actual_data_hash + b;
-          if (crypto::hash_256(k, m_actual_data_hash) != 0) {
-            m_data_reach_end = true;
-            return false;
-          }
-        }
-
-        m_item_index = 0;
-        return true;
-      } catch (const std::exception &e) {
-        LOG(ERROR) << "make_package got: " << e.what();
+      m_items = pkg.get<ntt::batch_data>();
+      if (m_items.empty()) {
         m_data_reach_end = true;
         return false;
       }
 
+      for (const auto &b : m_items) {
+        stbox::bytes k = m_actual_data_hash + b;
+        if (crypto::hash_256(k, m_actual_data_hash) != 0) {
+          m_data_reach_end = true;
+          throw std::runtime_error("raw_data_provider hash_256 failed");
+        }
+      }
+
+      m_item_index = 0;
+      return true;
     }
   }
 
   virtual data_source_output_t output_value() {
+    if (m_item_index >= m_items.size()) {
+      throw std::out_of_range("raw_data_provider::output_value out of range");
+    }
     data_source_output_t ret;
     ret.set<nt<bytes>::data>(m_items[m_item_index]);
     return ret;
